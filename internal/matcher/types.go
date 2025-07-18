@@ -2,6 +2,7 @@ package matcher
 
 import (
 	"errors"
+	"fmt"
 	"net/url"
 	"strings"
 )
@@ -12,10 +13,10 @@ type LinkType string
 const (
 	Spotify  MediaType = "spotify"
 	YouTube  MediaType = "youtube"
-	Track    LinkType  = "Track"
-	Album    LinkType  = "Album"
-	Playlist LinkType  = "Playlist"
-	artist   LinkType  = "Artist"
+	Track    LinkType  = "track"
+	Album    LinkType  = "album"
+	Playlist LinkType  = "playlist"
+	artist   LinkType  = "artist"
 )
 
 var (
@@ -34,6 +35,7 @@ type MediaLink struct {
 	Link      string
 	MediaType `json:"platform"`
 	LinkType  `json:"type"`
+	Id        string `json:"id"`
 }
 
 func DetermineType(rawURL string) (error, MediaLink) {
@@ -51,7 +53,8 @@ func DetermineType(rawURL string) (error, MediaLink) {
 
 	if strings.Contains(host, "spotify") {
 
-		info := MediaLink{MediaType: Spotify, Link: rawURL}
+		info := MediaLink{MediaType: Spotify, Link: rawURL, Id: pathParts[1]}
+
 		switch pathParts[0] {
 		case "track":
 			info.LinkType = Track
@@ -64,6 +67,7 @@ func DetermineType(rawURL string) (error, MediaLink) {
 		default:
 			return UndeterminedTypeError, MediaLink{}
 		}
+		fmt.Println(info)
 		return nil, info
 	} else if strings.Contains(host, "youtu") {
 		info := MediaLink{MediaType: YouTube, Link: rawURL}

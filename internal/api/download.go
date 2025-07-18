@@ -19,6 +19,7 @@ func DownloadToServer(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		utility.RespondWithError(w, http.StatusBadRequest, err.Error())
 	}
+	fmt.Println("Matcher Info: ", info)
 	switch info.MediaType {
 	case matcher.YouTube:
 		loc, err := youtube.GetAudio(info, dirPath)
@@ -28,7 +29,23 @@ func DownloadToServer(w http.ResponseWriter, r *http.Request) {
 		fmt.Println("Successfully downloaded song at this location: ", loc.Path)
 		json.NewEncoder(w).Encode(loc)
 	case matcher.Spotify:
-		fmt.Println("Implement Spotify later")
+		if info.LinkType == matcher.Track {
+			path, err := spotify.DownloadTrack(info.Id, w, r)
+			if err != nil {
+				fmt.Println("Error when downloading Spotify Track")
+			} else {
+				json.NewEncoder(w).Encode(path)
+			}
+		} else {
+			paths, err := spotify.DownloadTrackList(info.Id, w, r, string(info.LinkType))
+			if err != nil {
+				fmt.Println("Error when downloading Spotify Track")
+			} else {
+				json.NewEncoder(w).Encode(paths)
+			}
+
+		}
+
 	default:
 		fmt.Println("Error, platform isn't included")
 
@@ -36,15 +53,10 @@ func DownloadToServer(w http.ResponseWriter, r *http.Request) {
 
 }
 
-func DownloadTrack(w http.ResponseWriter, r *http.Request) {
+func DownloadSpotifyTrack(w http.ResponseWriter, r *http.Request) {
 	r.ParseForm()
-	id := r.Form.Get("track_id")
-	// token, err := spotify.AccessToken()
-	// if err != nil {
-	// 	fmt.Println("Error when acquiring tokens: ", err)
-	// 	http.Error(w, err.Error(), http.StatusBadRequest)
-	// }
-	resp, err := spotify.GetTrack(id)
+	url := r.Form.Get("track_url")
+	resp, err := spotify.DownloadTrack(url, w, r)
 	if err != nil {
 		fmt.Println("Error when acquiring Track: ", err)
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -52,46 +64,19 @@ func DownloadTrack(w http.ResponseWriter, r *http.Request) {
 	fmt.Println(json.Marshal(resp))
 	json.NewEncoder(w).Encode(resp)
 }
-func DownloadAlbum(w http.ResponseWriter, r *http.Request) {
-	r.ParseForm()
-	id := r.Form.Get("album_id")
-	// token, err := spotify.AccessToken()
-	// if err != nil {
-	// 	fmt.Println("Error when acquiring tokens: ", err)
-	// 	http.Error(w, err.Error(), http.StatusBadRequest)
-	// }
-	resp, err := spotify.GetAlbum(id)
-	if err != nil {
-		fmt.Println("Error when acquiring Track: ", err)
-		http.Error(w, err.Error(), http.StatusBadRequest)
-	}
-	fmt.Println(json.Marshal(resp))
-	json.NewEncoder(w).Encode(resp)
-}
-func DownloadPlaylist(w http.ResponseWriter, r *http.Request) {
-	r.ParseForm()
-	id := r.Form.Get("playlist_id")
-	// token, err := spotify.AccessToken()
-	// if err != nil {
-	// 	fmt.Println("Error when acquiring tokens: ", err)
-	// 	http.Error(w, err.Error(), http.StatusBadRequest)
-	// }
-	resp, err := spotify.GetPlaylistTracks(id)
-	if err != nil {
-		fmt.Println("Error when acquiring Track: ", err)
-		http.Error(w, err.Error(), http.StatusBadRequest)
-	}
-	fmt.Println(json.Marshal(resp))
-	json.NewEncoder(w).Encode(resp)
-}
-func DownloadArtist(w http.ResponseWriter, r *http.Request) {
-	r.ParseForm()
-	id := r.Form.Get("artist_id")
-	resp, err := spotify.GetArtist(id)
-	if err != nil {
-		fmt.Println("Error when acquiring Track: ", err)
-		http.Error(w, err.Error(), http.StatusBadRequest)
-	}
-	fmt.Println(json.Marshal(resp))
-	json.NewEncoder(w).Encode(resp)
-}
+
+// func DownloadSpotifyLists(w http.ResponseWriter, r *http.Request) {
+// 	r.ParseForm()
+// 	url := r.Form.Get("track_url")
+// 	err, info := matcher.DetermineType(url)
+// 	if err != nil {
+// 		fmt.Println("Error when determining url: ", err)
+// 	}
+// 	resp, err := spotify.DownloadTrackList(info.Link, w, r, i)
+// 	if err != nil {
+// 		fmt.Println("Error when acquiring Track: ", err)
+// 		http.Error(w, err.Error(), http.StatusBadRequest)
+// 	}
+// 	fmt.Println(json.Marshal(resp))
+// 	json.NewEncoder(w).Encode(resp)
+// }

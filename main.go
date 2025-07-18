@@ -46,10 +46,10 @@ func main() {
 	router.HandleFunc("/songs", youtube.HandleServeSong).Methods("GET")
 	router.HandleFunc("/accessToken", spotify.Access).Methods("GET")
 
-	router.HandleFunc("/getTrack", api.DownloadTrack).Methods("POST")
-	router.HandleFunc("/getArtist", api.DownloadArtist).Methods("POST")
-	router.HandleFunc("/getAlbum", api.DownloadAlbum).Methods("POST")
-	router.HandleFunc("/getPlaylist", api.DownloadPlaylist).Methods("POST")
+	// router.HandleFunc("/getTrack", api.DownloadTrack).Methods("POST")
+	// router.HandleFunc("/getArtist", api.DownloadArtist).Methods("POST")
+	// router.HandleFunc("/getAlbum", api.DownloadAlbum).Methods("POST")
+	// router.HandleFunc("/getPlaylist", api.DownloadPlaylist).Methods("POST")
 
 	http.ListenAndServe("127.0.0.1:3000", router)
 }
