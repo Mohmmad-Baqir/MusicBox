@@ -64,19 +64,3 @@ func DownloadSpotifyTrack(w http.ResponseWriter, r *http.Request) {
 	fmt.Println(json.Marshal(resp))
 	json.NewEncoder(w).Encode(resp)
 }
-
-// func DownloadSpotifyLists(w http.ResponseWriter, r *http.Request) {
-// 	r.ParseForm()
-// 	url := r.Form.Get("track_url")
-// 	err, info := matcher.DetermineType(url)
-// 	if err != nil {
-// 		fmt.Println("Error when determining url: ", err)
-// 	}
-// 	resp, err := spotify.DownloadTrackList(info.Link, w, r, i)
-// 	if err != nil {
-// 		fmt.Println("Error when acquiring Track: ", err)
-// 		http.Error(w, err.Error(), http.StatusBadRequest)
-// 	}
-// 	fmt.Println(json.Marshal(resp))
-// 	json.NewEncoder(w).Encode(resp)
-// }

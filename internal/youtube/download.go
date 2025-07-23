@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -42,9 +41,9 @@ func GetAudio(info matcher.MediaLink, dirPath string) (utility.SuccessfullyDownl
 
 func downloadTrack(url string, dirPath string) (utility.SuccessfullyDownloadResponse, error) {
 	// Output template
-	outputTemplate := dirPath + "/%(artist)s - %(title)s.%(ext)s"
+	outputTemplate := dirPath + "/tracks/%(artist)s - %(title)s.%(ext)s"
 
-	cmd := exec.Command("yt-dlp.exe",
+	cmd := exec.Command("yt-dlp",
 		"-x", // extract audio
 		"--audio-format", "mp3",
 		"--embed-metadata",
@@ -58,7 +57,6 @@ func downloadTrack(url string, dirPath string) (utility.SuccessfullyDownloadResp
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out // optional: combine both for easier debugging
-
 	err := cmd.Run()
 	if err != nil {
 		return utility.SuccessfullyDownloadResponse{}, fmt.Errorf("yt-dlp failed: %v\nOutput:\n%s", err, out.String())
@@ -68,7 +66,9 @@ func downloadTrack(url string, dirPath string) (utility.SuccessfullyDownloadResp
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
 	outputPath := lines[len(lines)-1]
 	fmt.Println(lines)
-	response := utility.NewSuccessfullyDownloadResponse(outputPath, "Track", 1)
+	dir := filepath.Dir(outputPath)
+	base := filepath.Base(outputPath)
+	response := utility.NewSuccessfullyDownloadResponse(dir, base, "Track", 1)
 	return response, nil
 }
 
@@ -78,7 +78,7 @@ func downloadPlaylist(url string, dirPath string) (utility.SuccessfullyDownloadR
 	// Create a pipe to capture printed file paths (after_move)
 	var out bytes.Buffer
 
-	cmd := exec.Command("yt-dlp.exe",
+	cmd := exec.Command("yt-dlp",
 		"-x", "--audio-format", "mp3",
 		"--embed-metadata",
 		"--embed-thumbnail",
@@ -114,12 +114,14 @@ func downloadPlaylist(url string, dirPath string) (utility.SuccessfullyDownloadR
 	}
 
 	// Return structured result
-	response := utility.NewSuccessfullyDownloadResponse(outputPath, "Playlist", len(filePaths))
+	response := utility.NewSuccessfullyDownloadResponse(outputPath, "", "Playlist", len(filePaths))
 	return response, nil
 }
 
 func HandleListPlaylist(w http.ResponseWriter, r *http.Request) {
-	playlistPath := r.URL.Query().Get("path")
+	r.ParseForm()
+
+	playlistPath := r.Form.Get("path")
 	if playlistPath == "" {
 		http.Error(w, "Missing 'path'", http.StatusBadRequest)
 		return
@@ -140,28 +142,35 @@ func HandleListPlaylist(w http.ResponseWriter, r *http.Request) {
 
 	type Song struct {
 		Name string `json:"name"`
-		URL  string `json:"url"`
+		Path string `json:"directory"`
 	}
 
 	var songList []Song
 	for _, song := range songs {
-		escapedFile := url.QueryEscape(song)
-		escapedPath := url.QueryEscape(playlistPath)
+
 		songList = append(songList, Song{
 			Name: song,
-			URL:  fmt.Sprintf("/songs?path=%s&file=%s", escapedPath, escapedFile),
+			Path: playlistPath,
 		})
 	}
 
 	w.Header().Set("Content-Type", "application/json")
+	fmt.Println(songList)
 	json.NewEncoder(w).Encode(songList)
 }
 
 func HandleServeSong(w http.ResponseWriter, r *http.Request) {
-	path := r.URL.Query().Get("path")
-	file := r.URL.Query().Get("file")
+	err := r.ParseForm()
+	if err != nil {
+		fmt.Println("Error when parsing form: ", err)
+		http.Error(w, fmt.Sprintf("Error when parsing form: %s", err.Error()), http.StatusBadRequest)
+	}
+	path := r.Form.Get("path")
+	file := r.Form.Get("file")
+
 	if path == "" || file == "" {
 		http.Error(w, "Missing path or file param", http.StatusBadRequest)
+		fmt.Println(path, file)
 		return
 	}
 
@@ -169,6 +178,9 @@ func HandleServeSong(w http.ResponseWriter, r *http.Request) {
 	safePath := filepath.Clean(path)
 	safeFile := filepath.Clean(file)
 	finalPath := filepath.Join(safePath, safeFile)
+	fmt.Println("Safe file dir: ", safePath)
+	fmt.Println("Safe file file: ", safeFile)
+	fmt.Println("Final Path: ", finalPath)
 
 	// Optional: check if the file is in path
 	if !strings.HasSuffix(finalPath, ".mp3") {

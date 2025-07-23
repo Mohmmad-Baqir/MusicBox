@@ -2,9 +2,8 @@ package main
 
 import (
 	"MusicBox/internal/api"
-	"MusicBox/internal/matcher"
+	"MusicBox/internal/limiter"
 	"MusicBox/internal/session"
-	"MusicBox/internal/spotify"
 	"MusicBox/internal/youtube"
 	"fmt"
 	"net/http"
@@ -35,21 +34,14 @@ func main() {
 	}
 	fmt.Println("-Session ID: ", sessionID)
 	session.Init([]byte(sessionID))
-	checker := NewUserTimeoutChecker()
-	router := mux.NewRouter()
-	checker.StartCleaner(1 * time.Minute)
-	router.HandleFunc("/", logger(checker)(foo))
-	router.HandleFunc("/getVideo", convertHandler)
-	router.HandleFunc("/handleURL", matcher.ParseRawURL).Methods("POST")
-	router.HandleFunc("/download", api.DownloadToServer).Methods("POST")
-	router.HandleFunc("/playlist", youtube.HandleListPlaylist).Methods("GET")
-	router.HandleFunc("/songs", youtube.HandleServeSong).Methods("GET")
-	router.HandleFunc("/accessToken", spotify.Access).Methods("GET")
+	checker := limiter.NewUserTimeoutChecker()
+	rateLimiter := logger(checker)
 
-	// router.HandleFunc("/getTrack", api.DownloadTrack).Methods("POST")
-	// router.HandleFunc("/getArtist", api.DownloadArtist).Methods("POST")
-	// router.HandleFunc("/getAlbum", api.DownloadAlbum).Methods("POST")
-	// router.HandleFunc("/getPlaylist", api.DownloadPlaylist).Methods("POST")
+	router := mux.NewRouter()
+	checker.StartCleaner(1*time.Minute, 24*time.Hour, 30*time.Minute)
+	router.HandleFunc("/download", rateLimiter(api.DownloadToServer)).Methods("POST")
+	router.HandleFunc("/playlist", youtube.HandleListPlaylist).Methods("POST")
+	router.HandleFunc("/songs", youtube.HandleServeSong).Methods("POST")
 
 	http.ListenAndServe("127.0.0.1:3000", router)
 }

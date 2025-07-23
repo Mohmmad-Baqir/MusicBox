@@ -23,8 +23,8 @@ func DownloadAudio(track TrackInfo, baseFolder, typ, name string) (utility.Succe
 	cmd := exec.Command("yt-dlp",
 		"ytsearch1:"+track.Query,
 		"-x", "--audio-format", "mp3",
-		"--embed-thumbnail",
 		"--embed-metadata",
+		"--embed-thumbnail",
 		"--output", fmt.Sprintf("%s/%%(title)s.%%(ext)s", outputDir),
 		"--print", "after_move:filepath",
 	)
@@ -40,14 +40,16 @@ func DownloadAudio(track TrackInfo, baseFolder, typ, name string) (utility.Succe
 
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
 	outputPath := lines[len(lines)-1]
+	dir := filepath.Dir(outputPath)
+	base := filepath.Base(outputPath)
 
-	return utility.NewSuccessfullyDownloadResponse(outputPath, "Track", 1), nil
+	return utility.NewSuccessfullyDownloadResponse(dir, base, "Track", 1), nil
 }
 
 func DownloadTrack(id string, w http.ResponseWriter, r *http.Request) (string, error) {
 	track, err := GetTrack(id)
 	if err != nil {
-		fmt.Errorf("Error: %s", err)
+		return "", err
 	}
 	primaryPath, err := session.EnsureFolder(w, r)
 	res, err := DownloadAudio(track, primaryPath, "tracks", track.Title)

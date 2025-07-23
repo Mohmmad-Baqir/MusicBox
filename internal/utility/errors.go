@@ -11,6 +11,7 @@ type ErrorResponse struct {
 }
 type SuccessfullyDownloadResponse struct {
 	Path  string `json:"path"`
+	Name  string `json:name`
 	Type  string `json:"type"`
 	Count int    `json:"num_of_songs"`
 }
@@ -29,6 +30,6 @@ func RespondWithError(w http.ResponseWriter, code int, errMsg string, details ..
 	json.NewEncoder(w).Encode(resp)
 }
 
-func NewSuccessfullyDownloadResponse(path, style string, count int) SuccessfullyDownloadResponse {
-	return SuccessfullyDownloadResponse{path, style, count}
+func NewSuccessfullyDownloadResponse(path, name, style string, count int) SuccessfullyDownloadResponse {
+	return SuccessfullyDownloadResponse{path, name, style, count}
 }

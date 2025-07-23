@@ -1,4 +1,4 @@
-package main
+package limiter
 
 import (
 	"errors"
@@ -33,19 +33,19 @@ func (l *Limiter) CheckAndReset() bool {
 	}
 }
 
-func (l *Limiter) overLimit() bool {
+func (l *Limiter) OverLimit() bool {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 	return l.Counter >= 10
 }
 
-func (l *Limiter) isActive() bool {
+func (l *Limiter) IsActive() bool {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 	return !l.IsBlocked
 }
 
-func (l *Limiter) increment() {
+func (l *Limiter) Increment() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.Counter > 10 {
@@ -66,7 +66,7 @@ func NewUserTimeoutChecker() *UserTImeoutChecker {
 		users: make(map[string]*Limiter),
 	}
 }
-func (utc *UserTImeoutChecker) add(ipAddr string) bool {
+func (utc *UserTImeoutChecker) Add(ipAddr string) bool {
 	utc.mu.Lock()
 	defer utc.mu.Unlock()
 	if _, exist := utc.users[ipAddr]; exist {
@@ -76,7 +76,7 @@ func (utc *UserTImeoutChecker) add(ipAddr string) bool {
 	return true
 }
 
-func (utc *UserTImeoutChecker) get(ipAddr string) (*Limiter, bool) {
+func (utc *UserTImeoutChecker) Get(ipAddr string) (*Limiter, bool) {
 	utc.mu.RLock()
 	defer utc.mu.RUnlock()
 	if user, valid := utc.users[ipAddr]; valid {
@@ -84,7 +84,7 @@ func (utc *UserTImeoutChecker) get(ipAddr string) (*Limiter, bool) {
 	}
 	return nil, false
 }
-func (utc *UserTImeoutChecker) StartCleaner(interval time.Duration) {
+func (utc *UserTImeoutChecker) StartCleaner(interval time.Duration, mapRest time.Duration, userReset time.Duration) {
 	go func() {
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
@@ -97,13 +97,13 @@ func (utc *UserTImeoutChecker) StartCleaner(interval time.Duration) {
 			for ip, limiter := range utc.users {
 				limiter.mu.Lock()
 
-				if now.Sub(limiter.Start) > 24*time.Hour {
+				if now.Sub(limiter.Start) > mapRest {
 					toDelete = append(toDelete, ip)
 					limiter.mu.Unlock()
 					continue
 				}
 
-				if now.Sub(limiter.Start) > 1*time.Minute {
+				if now.Sub(limiter.Start) > userReset {
 					limiter.Counter = 0
 					limiter.IsBlocked = false
 				}
