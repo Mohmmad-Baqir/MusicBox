@@ -1,8 +1,8 @@
 package main
 
 import (
+	"MusicBox/internal/Limiter"
 	"MusicBox/internal/api"
-	"MusicBox/internal/limiter"
 	"MusicBox/internal/session"
 	"MusicBox/internal/youtube"
 	"fmt"
@@ -13,15 +13,6 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/joho/godotenv"
 )
-
-func foo(w http.ResponseWriter, r *http.Request) {
-	response := []byte("foo")
-	w.Write(response)
-}
-func bar(w http.ResponseWriter, r *http.Request) {
-	response := []byte("bar")
-	w.Write(response)
-}
 
 func main() {
 	err := godotenv.Load()
@@ -34,7 +25,7 @@ func main() {
 	}
 	fmt.Println("-Session ID: ", sessionID)
 	session.Init([]byte(sessionID))
-	checker := limiter.NewUserTimeoutChecker()
+	checker := Limiter.NewUserTimeoutChecker()
 	rateLimiter := logger(checker)
 
 	router := mux.NewRouter()

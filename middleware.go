@@ -1,14 +1,14 @@
 package main
 
 import (
-	"MusicBox/internal/limiter"
+	"MusicBox/internal/Limiter"
 	"log"
 	"net/http"
 )
 
 type Middleware func(http.HandlerFunc) http.HandlerFunc
 
-func logger(utc *limiter.UserTImeoutChecker) Middleware {
+func logger(utc *Limiter.UserTImeoutChecker) Middleware {
 
 	return func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
