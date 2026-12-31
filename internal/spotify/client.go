@@ -83,6 +83,26 @@ func get(path string, out any) error {
 	return nil
 }
 
+// page is one part of a long list.
+type page[T any] struct {
+	Items []T    `json:"items"`
+	Next  string `json:"next"` // empty on the last page
+}
+
+// allItems returns the items of first and of every page after it. path is the
+// list's own endpoint and limit the most items it returns at once.
+func allItems[T any](first page[T], path string, limit int) ([]T, error) {
+	items := first.Items
+	for p := first; p.Next != "" && len(p.Items) > 0; {
+		p = page[T]{}
+		if err := get(fmt.Sprintf("%s?limit=%d&offset=%d", path, limit, len(items)), &p); err != nil {
+			return nil, err
+		}
+		items = append(items, p.Items...)
+	}
+	return items, nil
+}
+
 type apiArtist struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
@@ -150,18 +170,20 @@ func GetTrack(id string) (TrackInfo, error) {
 func GetAlbum(id string) ([]TrackInfo, error) {
 	var result struct {
 		apiAlbum
-		Tracks struct {
-			Items []apiTrack `json:"items"`
-		} `json:"tracks"`
+		Tracks page[apiTrack] `json:"tracks"`
 	}
 	if err := get("/albums/"+id, &result); err != nil {
 		return nil, err
 	}
-	// Tracks inside an album do not repeat its details.
-	for i := range result.Tracks.Items {
-		result.Tracks.Items[i].Album = result.apiAlbum
+	tracks, err := allItems(result.Tracks, "/albums/"+id+"/tracks", 50)
+	if err != nil {
+		return nil, err
 	}
-	return trackInfos(result.Tracks.Items)
+	// Tracks inside an album do not repeat its details.
+	for i := range tracks {
+		tracks[i].Album = result.apiAlbum
+	}
+	return trackInfos(tracks)
 }
 
 // GetArtist returns some of the artist's songs. Spotify removed its top tracks
@@ -205,19 +227,22 @@ func GetArtist(id string) ([]TrackInfo, error) {
 }
 
 func GetPlaylistTracks(id string) ([]TrackInfo, error) {
+	type entry struct {
+		Item apiTrack `json:"item"`
+	}
 	var result struct {
-		Items struct {
-			Items []struct {
-				Item apiTrack `json:"item"`
-			} `json:"items"`
-		} `json:"items"`
+		Items page[entry] `json:"items"`
 	}
 	if err := get("/playlists/"+id, &result); err != nil {
 		return nil, err
 	}
+	entries, err := allItems(result.Items, "/playlists/"+id+"/items", 100)
+	if err != nil {
+		return nil, err
+	}
 	var tracks []apiTrack
-	for _, item := range result.Items.Items {
-		tracks = append(tracks, item.Item)
+	for _, e := range entries {
+		tracks = append(tracks, e.Item)
 	}
 	return trackInfos(tracks)
 }

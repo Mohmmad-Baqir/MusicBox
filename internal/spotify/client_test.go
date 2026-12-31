@@ -29,6 +29,30 @@ func fakeSpotify(t *testing.T, tokenStatus int) {
 			{"name":"Duet","artists":[{"id":"a2","name":"Other"},{"id":"a1","name":"Band"}]},
 			{"name":"Namesake","artists":[{"id":"a3","name":"Band"}]}]}}`))
 	})
+	// Three pages of a playlist and two of an album. A failing page must not
+	// pass for a short list.
+	mux.HandleFunc("/playlists/long", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"items":{"next":"more","items":[{"item":{"name":"1"}},{"item":null}]}}`))
+	})
+	mux.HandleFunc("/playlists/long/items", func(w http.ResponseWriter, r *http.Request) {
+		switch offset := r.URL.Query().Get("offset"); offset {
+		case "2":
+			w.Write([]byte(`{"next":"more","items":[{"item":{"name":"3"}}]}`))
+		case "3":
+			w.Write([]byte(`{"next":null,"items":[{"item":{"name":"4"}}]}`))
+		default:
+			t.Errorf("unexpected offset %q", offset)
+		}
+	})
+	mux.HandleFunc("/playlists/cut", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"items":{"next":"more","items":[{"item":{"name":"1"}}]}}`))
+	})
+	mux.HandleFunc("/albums/long", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"name":"LP","tracks":{"next":"more","items":[{"name":"1"}]}}`))
+	})
+	mux.HandleFunc("/albums/long/tracks", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"next":null,"items":[{"name":"2"}]}`))
+	})
 	server := httptest.NewServer(mux)
 
 	oldToken, oldAPI := tokenURL, apiURL
@@ -51,6 +75,21 @@ func TestGetPlaylistTracks(t *testing.T) {
 		if _, err := GetPlaylistTracks(id); err == nil {
 			t.Errorf("%s: expected an error", id)
 		}
+	}
+}
+
+func TestReadsEveryPage(t *testing.T) {
+	fakeSpotify(t, http.StatusOK)
+	tracks, err := GetPlaylistTracks("long")
+	if err != nil || len(tracks) != 3 || tracks[2].Title != "4" {
+		t.Errorf("playlist: got %+v, %v", tracks, err)
+	}
+	tracks, err = GetAlbum("long")
+	if err != nil || len(tracks) != 2 || tracks[1].Title != "2" || tracks[1].Album != "LP" {
+		t.Errorf("album: got %+v, %v", tracks, err)
+	}
+	if tracks, err := GetPlaylistTracks("cut"); err == nil {
+		t.Errorf("a missing page went unnoticed: %+v", tracks)
 	}
 }
 
