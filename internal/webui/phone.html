@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html lang="en"><head><title>MusicBox on your phone</title>{{template "style"}}</head><body><main>
+<h1>MusicBox on your phone</h1>
+{{if .HasApp}}<section>
+<h2>1. Install the app</h2>
+<p class="muted">Android only. Your phone may ask you to allow installs from this browser, because the app doesn't come from the Play Store.</p>
+<a class="button" href="/app/MusicBox.apk">Download the app ({{.SizeMB}} MB)</a>
+</section>{{end}}
+<section>
+<h2>{{if .HasApp}}2. {{end}}Connect it</h2>
+<p class="muted">Come back to this page once the app is installed. It opens the app with the address filled in.</p>
+<a class="button" href="{{.Connect}}">Connect to MusicBox</a>
+<p class="muted" style="margin:16px 0 0">Nothing happens? In the app, open Settings and enter <code>{{.Address}}</code>.</p>
+</section>
+</main></body></html>

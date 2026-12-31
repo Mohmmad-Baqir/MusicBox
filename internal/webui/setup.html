@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en"><head><title>MusicBox settings</title>{{template "style"}}</head><body><main>
+<h1>MusicBox settings</h1>
+<p class="muted">MusicBox is running. This page only opens on this computer.</p>
+{{with .Notice}}<p class="note good" role="status">{{.}}</p>{{end}}
+{{with .Problem}}<p class="note bad" role="alert">{{.}}</p>{{end}}
+
+<section>
+<h2>Spotify keys</h2>
+<p class="muted">Needed for Spotify links. YouTube links work without them. You find both in your app on the <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noreferrer">Spotify dashboard</a>.</p>
+<form method="post" action="/spotify" autocomplete="off">
+<label for="id">Client ID</label>
+<input id="id" name="client_id" value="{{.ClientID}}" spellcheck="false" required>
+<label for="secret">Client secret</label>
+<input id="secret" name="client_secret" type="password" autocomplete="new-password" {{if .HasSecret}}placeholder="Saved. Leave empty to keep it"{{else}}required{{end}}>
+<button>Check and save</button>
+</form>
+</section>
+
+<section>
+<h2>Your phone</h2>
+{{if .QR}}<div class="phone">
+<img src="{{.QR}}" alt="QR code for {{.PhoneURL}}" width="220" height="220">
+<div><ol>
+<li>Connect your phone to the same network as this computer.</li>
+<li>Scan the code with the phone's camera.</li>
+<li>{{if .HasApp}}Install the app, then tap Connect on the same page.{{else}}Tap Connect on the page that opens.{{end}}</li>
+</ol>
+<p class="muted">Or open <code>{{.PhoneURL}}</code> on the phone.</p></div>
+</div>{{else}}<p>Enter this computer's address below to get a QR code for your phone. On Windows, starting MusicBox with <code>start.cmd</code> fills it in.</p>{{end}}
+{{if not .HasApp}}<p class="note bad">The Android app isn't in this bundle yet. Put it in the <code>phone-app</code> folder as <code>MusicBox.apk</code> and reload this page.</p>{{end}}
+{{if .Moved}}<p class="note bad">This computer no longer has the address {{.Host}}. Choose a new one and connect the phone again.</p>{{end}}
+{{if .Addresses}}<h3>Phone can't open the page?</h3>
+<p class="muted">Try another address of this computer. Pick the network your phone is on.</p>
+<form class="found" method="post" action="/host">{{range .Addresses}}<button class="{{if ne .IP $.Host}}quiet{{end}}" name="host" value="{{.IP}}">{{.IP}}{{with .Network}} ({{.}}){{end}}</button>{{end}}</form>{{end}}
+<form method="post" action="/host">
+<label for="host">This computer's address</label>
+<input id="host" name="host" value="{{.Host}}" placeholder="192.168.1.20" spellcheck="false" autocomplete="off" required>
+<p class="muted">On Windows, <code>ipconfig</code> shows it as "IPv4 Address".</p>
+<button class="quiet">Save address</button>
+</form>
+</section>
+
+<section><details><summary>Session key</summary>
+<p class="muted">It lets the server recognise your phone, and was created for you. Only replace it if someone else may have seen it. Downloads that are still running will have to be started again.</p>
+<form method="post" action="/session-key"><button class="quiet">Create a new key</button></form>
+</details></section>
+</main></body></html>

@@ -1,0 +1,30 @@
+# Start with start.cmd on Windows, or: docker compose up -d
+name: musicbox
+
+services:
+  musicbox:
+    build: .
+    image: musicbox-bundle
+    restart: unless-stopped
+    ports:
+      # The API and the page phones install the app from
+      - "${PORT:-3000}:3000"
+      # The settings page. 127.0.0.1 keeps it on this computer; don't remove it
+      - "127.0.0.1:${SETUP_PORT:-3001}:3001"
+    # Optional starting values. What is saved on the settings page wins
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      ADDR: 0.0.0.0:3000
+      SETUP_ADDR: 0.0.0.0:3001
+      PUBLIC_PORT: ${PORT:-3000}
+      HOST_ADDRESSES: ${HOST_ADDRESSES:-}
+    volumes:
+      - settings:/app/data
+      - songs:/app/tmp
+      - ./phone-app:/app/phone-app:ro
+
+volumes:
+  settings:
+  songs:
