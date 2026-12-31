@@ -2,65 +2,63 @@ package api
 
 import (
 	"MusicBox/internal/matcher"
+	"MusicBox/internal/progress"
 	"MusicBox/internal/session"
 	"MusicBox/internal/spotify"
 	"MusicBox/internal/utility"
 	"MusicBox/internal/youtube"
+	"context"
 	"encoding/json"
-	"fmt"
+	"log"
 	"net/http"
 )
 
+// DownloadToServer downloads while the client waits. See JobHandler for the
+// background version.
 func DownloadToServer(w http.ResponseWriter, r *http.Request) {
-	dirPath, err := session.EnsureFolder(w, r)
-	r.ParseForm()
-	url := r.Form.Get("url")
-	err, info := matcher.DetermineType(url)
+	info, dirPath, ok := parseDownload(w, r)
+	if !ok {
+		return
+	}
+	result, err := download(r.Context(), info, dirPath, progress.Discard)
 	if err != nil {
-		utility.RespondWithError(w, http.StatusBadRequest, err.Error())
+		// The details can hold server paths, so they only go to the log.
+		log.Printf("Download of %s %s failed: %v", info.MediaType, info.LinkType, err)
+		utility.RespondWithError(w, http.StatusBadGateway, "Download failed")
+		return
 	}
-	fmt.Println("Matcher Info: ", info)
-	switch info.MediaType {
-	case matcher.YouTube:
-		loc, err := youtube.GetAudio(info, dirPath)
-		if err != nil {
-			fmt.Println("-Error when downloading on Youtube", err.Error())
-		}
-		fmt.Println("Successfully downloaded song at this location: ", loc.Path)
-		json.NewEncoder(w).Encode(loc)
-	case matcher.Spotify:
-		if info.LinkType == matcher.Track {
-			path, err := spotify.DownloadTrack(info.Id, w, r)
-			if err != nil {
-				fmt.Println("Error when downloading Spotify Track")
-			} else {
-				json.NewEncoder(w).Encode(path)
-			}
-		} else {
-			paths, err := spotify.DownloadTrackList(info.Id, w, r, string(info.LinkType))
-			if err != nil {
-				fmt.Println("Error when downloading Spotify Track")
-			} else {
-				json.NewEncoder(w).Encode(paths)
-			}
-
-		}
-
-	default:
-		fmt.Println("Error, platform isn't included")
-
-	}
-
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(result)
 }
 
-func DownloadSpotifyTrack(w http.ResponseWriter, r *http.Request) {
-	r.ParseForm()
-	url := r.Form.Get("track_url")
-	resp, err := spotify.DownloadTrack(url, w, r)
-	if err != nil {
-		fmt.Println("Error when acquiring Track: ", err)
-		http.Error(w, err.Error(), http.StatusBadRequest)
+// parseDownload reads the requested link and prepares the session folder. If it
+// returns false it has already written the error response.
+func parseDownload(w http.ResponseWriter, r *http.Request) (matcher.MediaLink, string, bool) {
+	if err := r.ParseForm(); err != nil {
+		utility.RespondWithError(w, http.StatusBadRequest, "Invalid form data")
+		return matcher.MediaLink{}, "", false
 	}
-	fmt.Println(json.Marshal(resp))
-	json.NewEncoder(w).Encode(resp)
+	err, info := matcher.DetermineType(r.Form.Get("url"))
+	if err != nil {
+		utility.RespondWithError(w, http.StatusBadRequest, err.Error())
+		return matcher.MediaLink{}, "", false
+	}
+	dirPath, err := session.EnsureFolder(w, r)
+	if err != nil {
+		log.Printf("Could not prepare session folder: %v", err)
+		utility.RespondWithError(w, http.StatusInternalServerError, "Could not prepare session folder")
+		return matcher.MediaLink{}, "", false
+	}
+	return info, dirPath, true
+}
+
+func download(ctx context.Context, info matcher.MediaLink, dirPath string, report progress.Reporter) (any, error) {
+	switch {
+	case info.MediaType == matcher.YouTube:
+		return youtube.GetAudio(ctx, info, dirPath, report)
+	case info.LinkType == matcher.Track:
+		return spotify.DownloadTrack(ctx, info.Id, dirPath, report)
+	default:
+		return spotify.DownloadTrackList(ctx, info.Id, dirPath, string(info.LinkType), report)
+	}
 }

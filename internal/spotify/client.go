@@ -1,229 +1,315 @@
 package spotify
 
 import (
-	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
-var Token string
-var ExpiresAt time.Time
+var (
+	tokenURL = "https://accounts.spotify.com/api/token"
+	apiURL   = "https://api.spotify.com/v1"
 
-func AccessToken() (string, error) {
-	if Token != "" && time.Now().Before(ExpiresAt) {
-		return Token, nil
+	httpClient = &http.Client{Timeout: 15 * time.Second}
+
+	tokenMu   sync.Mutex
+	token     string
+	expiresAt time.Time
+)
+
+func accessToken() (string, error) {
+	tokenMu.Lock()
+	defer tokenMu.Unlock()
+	if token != "" && time.Now().Before(expiresAt) {
+		return token, nil
 	}
-	clientID := os.Getenv("CLIENT_ID")
-	clientSecret := os.Getenv("CLIENT_SECRET")
-	fmt.Println(clientID, clientSecret)
-	authHeader := base64.StdEncoding.EncodeToString([]byte(clientID + ":" + clientSecret))
 
-	data := url.Values{}
-	data.Set("grant_type", "client_credentials")
+	clientID, clientSecret := os.Getenv("CLIENT_ID"), os.Getenv("CLIENT_SECRET")
+	if clientID == "" || clientSecret == "" {
+		return "", errors.New("CLIENT_ID and CLIENT_SECRET must be set")
+	}
 
-	req, _ := http.NewRequest("POST", "https://accounts.spotify.com/api/token", strings.NewReader(data.Encode()))
-	req.Header.Set("Authorization", "Basic "+authHeader)
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-
-	resp, err := http.DefaultClient.Do(req)
+	data := url.Values{"grant_type": {"client_credentials"}}
+	req, err := http.NewRequest("POST", tokenURL, strings.NewReader(data.Encode()))
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
+	req.SetBasicAuth(clientID, clientSecret)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
 	var body struct {
 		AccessToken string `json:"access_token"`
 		ExpiresIn   int    `json:"expires_in"`
 	}
-
-	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-		return "", err
+	if err := doJSON(req, &body); err != nil {
+		return "", fmt.Errorf("spotify token: %w", err)
 	}
-	Token = body.AccessToken
-	fmt.Println(body)
-	ExpiresAt = time.Now().Add(time.Duration(body.ExpiresIn-30) * time.Second)
-	return Token, nil
-
+	token = body.AccessToken
+	expiresAt = time.Now().Add(time.Duration(body.ExpiresIn-30) * time.Second)
+	return token, nil
 }
 
-func Access(w http.ResponseWriter, r *http.Request) {
-	token, err := AccessToken()
-
+func doJSON(req *http.Request, out any) error {
+	resp, err := httpClient.Do(req)
 	if err != nil {
-		fmt.Printf("Error with access token: %s", err)
+		return err
 	}
-	fmt.Println(token)
-	w.Write([]byte(token))
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("unexpected status %s", resp.Status)
+	}
+	return json.NewDecoder(resp.Body).Decode(out)
+}
 
+func get(path string, out any) error {
+	token, err := accessToken()
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequest("GET", apiURL+path, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	if err := doJSON(req, out); err != nil {
+		return fmt.Errorf("spotify %s: %w", path, err)
+	}
+	return nil
+}
+
+// page is one part of a long list.
+type page[T any] struct {
+	Items []T    `json:"items"`
+	Next  string `json:"next"` // empty on the last page
+}
+
+// allItems returns the items of first and of every page after it. path is the
+// list's own endpoint and limit the most items it returns at once.
+func allItems[T any](first page[T], path string, limit int) ([]T, error) {
+	items := first.Items
+	for p := first; p.Next != "" && len(p.Items) > 0; {
+		p = page[T]{}
+		if err := get(fmt.Sprintf("%s?limit=%d&offset=%d", path, limit, len(items)), &p); err != nil {
+			return nil, err
+		}
+		items = append(items, p.Items...)
+	}
+	return items, nil
+}
+
+type apiArtist struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+type apiAlbum struct {
+	Name        string      `json:"name"`
+	Artists     []apiArtist `json:"artists"`
+	ReleaseDate string      `json:"release_date"`
+	Images      []struct {
+		URL string `json:"url"`
+	} `json:"images"` // largest first
+}
+
+type apiTrack struct {
+	ID          string      `json:"id"`
+	Name        string      `json:"name"`
+	Artists     []apiArtist `json:"artists"`
+	Album       apiAlbum    `json:"album"`
+	DurationMS  int         `json:"duration_ms"`
+	TrackNumber int         `json:"track_number"`
+	DiscNumber  int         `json:"disc_number"`
+}
+
+func (t apiTrack) artist() string {
+	if len(t.Artists) == 0 {
+		return ""
+	}
+	return t.Artists[0].Name
+}
+
+func (t apiTrack) info() TrackInfo {
+	info := TrackInfo{
+		Title:       t.Name,
+		Artist:      t.artist(),
+		Query:       fmt.Sprintf("%s - %s", t.Name, t.artist()),
+		Duration:    time.Duration(t.DurationMS) * time.Millisecond,
+		Album:       t.Album.Name,
+		ReleaseDate: t.Album.ReleaseDate,
+		TrackNumber: t.TrackNumber,
+		DiscNumber:  t.DiscNumber,
+	}
+	for _, a := range t.Artists {
+		info.Artists = append(info.Artists, a.Name)
+	}
+	if len(t.Album.Artists) > 0 {
+		info.AlbumArtist = t.Album.Artists[0].Name
+	}
+	if len(t.Album.Images) > 0 {
+		info.CoverURL = t.Album.Images[0].URL
+	}
+	return info
 }
 
 func GetTrack(id string) (TrackInfo, error) {
-	token, err := AccessToken()
-	if err != nil {
+	var track apiTrack
+	if err := get("/tracks/"+id, &track); err != nil {
 		return TrackInfo{}, err
 	}
-
-	req, _ := http.NewRequest("GET", fmt.Sprintf("https://api.spotify.com/v1/tracks/%s", id), nil)
-	req.Header.Set("Authorization", "Bearer "+token)
-
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return TrackInfo{}, err
+	if track.Name == "" {
+		return TrackInfo{}, errors.New("spotify returned a track without a name")
 	}
-	defer resp.Body.Close()
-
-	var data struct {
-		Name    string `json:"name"`
-		Artists []struct {
-			Name string `json:"name"`
-		} `json:"artists"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
-		return TrackInfo{}, err
-	}
-
-	artist := ""
-	if len(data.Artists) > 0 {
-		artist = data.Artists[0].Name
-	}
-
-	return TrackInfo{
-		Title:  data.Name,
-		Artist: artist,
-		Query:  fmt.Sprintf("%s - %s", data.Name, artist),
-	}, nil
+	return track.info(), nil
 }
 
-func GetAlbum(id string) ([]TrackInfo, string, error) {
-	token, _ := AccessToken()
-	req, _ := http.NewRequest("GET", fmt.Sprintf("https://api.spotify.com/v1/albums/%s", id), nil)
-	req.Header.Set("Authorization", "Bearer "+token)
-
-	resp, err := http.DefaultClient.Do(req)
+func GetAlbum(id string) (TrackList, error) {
+	album, tracks, err := albumTracks(id)
 	if err != nil {
-		return nil, "", err
+		return TrackList{}, err
 	}
-	defer resp.Body.Close()
-
-	var result struct {
-		Name   string `json:"name"`
-		Tracks struct {
-			Items []struct {
-				Name    string `json:"name"`
-				Artists []struct {
-					Name string `json:"name"`
-				} `json:"artists"`
-			} `json:"items"`
-		} `json:"tracks"`
+	name := album.Name
+	if len(album.Artists) > 0 {
+		name = album.Artists[0].Name + " - " + name
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return nil, "", err
-	}
-
-	var tracks []TrackInfo
-	for _, item := range result.Tracks.Items {
-		artist := ""
-		if len(item.Artists) > 0 {
-			artist = item.Artists[0].Name
-		}
-		tracks = append(tracks, TrackInfo{
-			Title:  item.Name,
-			Artist: artist,
-			Query:  fmt.Sprintf("%s - %s", item.Name, artist),
-		})
-	}
-
-	return tracks, result.Name, nil
+	return trackList(name, tracks)
 }
 
-func GetArtist(id string) ([]TrackInfo, string, error) {
-	token, _ := AccessToken()
-	req, _ := http.NewRequest("GET", fmt.Sprintf("https://api.spotify.com/v1/artists/%s/top-tracks?market=US", id), nil)
-	req.Header.Set("Authorization", "Bearer "+token)
-
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil, "", err
-	}
-	defer resp.Body.Close()
-
+func albumTracks(id string) (apiAlbum, []apiTrack, error) {
 	var result struct {
-		Tracks []struct {
-			Name    string `json:"name"`
-			Artists []struct {
-				Name string `json:"name"`
-			} `json:"artists"`
-		} `json:"tracks"`
+		apiAlbum
+		Tracks page[apiTrack] `json:"tracks"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return nil, "", err
+	if err := get("/albums/"+id, &result); err != nil {
+		return apiAlbum{}, nil, err
 	}
-
-	var tracks []TrackInfo
-	for _, item := range result.Tracks {
-		artist := ""
-		if len(item.Artists) > 0 {
-			artist = item.Artists[0].Name
-		}
-		tracks = append(tracks, TrackInfo{
-			Title:  item.Name,
-			Artist: artist,
-			Query:  fmt.Sprintf("%s - %s", item.Name, artist),
-		})
+	tracks, err := allItems(result.Tracks, "/albums/"+id+"/tracks", 50)
+	if err != nil {
+		return apiAlbum{}, nil, err
 	}
-
-	artistName := ""
-	if len(result.Tracks) > 0 && len(result.Tracks[0].Artists) > 0 {
-		artistName = result.Tracks[0].Artists[0].Name
+	// Tracks inside an album do not repeat its details.
+	for i := range tracks {
+		tracks[i].Album = result.apiAlbum
 	}
-	return tracks, artistName, nil
+	return result.apiAlbum, tracks, nil
 }
 
-func GetPlaylistTracks(id string) ([]TrackInfo, string, error) {
-	token, _ := AccessToken()
-	req, _ := http.NewRequest("GET", fmt.Sprintf("https://api.spotify.com/v1/playlists/%s", id), nil)
-	req.Header.Set("Authorization", "Bearer "+token)
+const (
+	artistSongs  = 10 // as many as Spotify's top tracks used to have
+	searchPages  = 5
+	artistAlbums = 5
+)
 
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil, "", err
+// GetArtist returns some of the artist's songs. Spotify removed its top tracks
+// endpoint in February 2026, so this searches by name and keeps exact matches.
+// Songs by a more popular artist of the same name can crowd out the results, in
+// which case the rest comes from the artist's albums.
+func GetArtist(id string) (TrackList, error) {
+	var artist struct {
+		Name string `json:"name"`
 	}
-	defer resp.Body.Close()
-
-	var result struct {
-		Name   string `json:"name"`
-		Tracks struct {
-			Items []struct {
-				Track struct {
-					Name    string `json:"name"`
-					Artists []struct {
-						Name string `json:"name"`
-					} `json:"artists"`
-				} `json:"track"`
-			} `json:"items"`
-		} `json:"tracks"`
+	if err := get("/artists/"+id, &artist); err != nil {
+		return TrackList{}, err
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return nil, "", err
+	if artist.Name == "" {
+		return TrackList{}, errors.New("spotify returned an artist without a name")
 	}
 
-	var tracks []TrackInfo
-	for _, item := range result.Tracks.Items {
-		artist := ""
-		if len(item.Track.Artists) > 0 {
-			artist = item.Track.Artists[0].Name
+	var tracks []apiTrack
+	seen := make(map[string]bool)
+	add := func(found []apiTrack) {
+		for _, t := range found {
+			// The same song is often on a single and an album.
+			title := strings.ToLower(t.Name)
+			byArtist := slices.ContainsFunc(t.Artists, func(a apiArtist) bool { return a.ID == id })
+			if byArtist && !seen[title] && len(tracks) < artistSongs {
+				seen[title] = true
+				tracks = append(tracks, t)
+			}
 		}
-		tracks = append(tracks, TrackInfo{
-			Title:  item.Track.Name,
-			Artist: artist,
-			Query:  fmt.Sprintf("%s - %s", item.Track.Name, artist),
-		})
 	}
 
-	return tracks, result.Name, nil
+	offset := 0
+	for n := 0; n < searchPages && len(tracks) < artistSongs; n++ {
+		query := url.Values{
+			"type":   {"track"},
+			"market": {"US"},
+			"limit":  {"10"}, // the most Spotify allows
+			"offset": {strconv.Itoa(offset)},
+			"q":      {`artist:"` + strings.ReplaceAll(artist.Name, `"`, "") + `"`},
+		}
+		var result struct {
+			Tracks page[apiTrack] `json:"tracks"`
+		}
+		if err := get("/search?"+query.Encode(), &result); err != nil {
+			return TrackList{}, err
+		}
+		add(result.Tracks.Items)
+		if result.Tracks.Next == "" {
+			break
+		}
+		offset += 10
+	}
+
+	if len(tracks) < artistSongs {
+		var albums page[apiTrack] // only the IDs are needed
+		if err := get(fmt.Sprintf("/artists/%s/albums?include_groups=album,single&market=US&limit=%d", id, artistAlbums), &albums); err != nil {
+			return TrackList{}, err
+		}
+		for _, album := range albums.Items {
+			if len(tracks) >= artistSongs {
+				break
+			}
+			_, found, err := albumTracks(album.ID)
+			if err != nil {
+				return TrackList{}, err
+			}
+			add(found)
+		}
+	}
+	return trackList(artist.Name, tracks)
+}
+
+func GetPlaylist(id string) (TrackList, error) {
+	type entry struct {
+		Item apiTrack `json:"item"`
+	}
+	var result struct {
+		Name  string      `json:"name"`
+		Items page[entry] `json:"items"`
+	}
+	if err := get("/playlists/"+id, &result); err != nil {
+		return TrackList{}, err
+	}
+	entries, err := allItems(result.Items, "/playlists/"+id+"/items", 100)
+	if err != nil {
+		return TrackList{}, err
+	}
+	var tracks []apiTrack
+	for _, e := range entries {
+		tracks = append(tracks, e.Item)
+	}
+	return trackList(result.Name, tracks)
+}
+
+// trackList skips nameless entries (removed or unavailable tracks), which would
+// otherwise search YouTube for " - " and download something unrelated.
+func trackList(name string, tracks []apiTrack) (TrackList, error) {
+	var infos []TrackInfo
+	for _, t := range tracks {
+		if t.Name != "" {
+			infos = append(infos, t.info())
+		}
+	}
+	if len(infos) == 0 {
+		return TrackList{}, errors.New("spotify returned no tracks")
+	}
+	return TrackList{Name: name, Tracks: infos}, nil
 }
