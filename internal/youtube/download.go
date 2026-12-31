@@ -16,14 +16,14 @@ func GetAudio(ctx context.Context, info matcher.MediaLink, dirPath string, repor
 	case matcher.Track:
 		report.Total(1)
 		// Many videos have no artist; the prefix is left out for those.
-		files, err := ytdlp.DownloadMP3(ctx, report, info.Link, filepath.Join(dirPath, "tracks", "%(artist&{} - |)s%(title)s.%(ext)s"), "--no-playlist")
+		files, err := ytdlp.DownloadMP3(ctx, report, info.Link, filepath.Join(dirPath, "tracks", "%(artist&{} - |)s%(title)s.%(ext)s"), append([]string{"--no-playlist"}, ytdlp.EmbedTags...)...)
 		if err != nil {
 			return utility.SuccessfullyDownloadResponse{}, err
 		}
 		dir, name := filepath.Split(files[len(files)-1])
 		return utility.NewSuccessfullyDownloadResponse(filepath.Clean(dir), name, "Track", 1), nil
 	case matcher.Playlist:
-		files, err := ytdlp.DownloadMP3(ctx, report, info.Link, filepath.Join(dirPath, "%(playlist_title)s", "%(title)s.%(ext)s"), ytdlp.PrintTotal...)
+		files, err := ytdlp.DownloadMP3(ctx, report, info.Link, filepath.Join(dirPath, "%(playlist_title)s", "%(title)s.%(ext)s"), append(ytdlp.EmbedTags, ytdlp.PrintTotal...)...)
 		// One unavailable video makes yt-dlp fail even if the rest were saved.
 		if err != nil && len(files) > 0 && ctx.Err() == nil {
 			log.Printf("Playlist only partly downloaded: %v", err)

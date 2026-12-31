@@ -83,12 +83,27 @@ func get(path string, out any) error {
 	return nil
 }
 
+type apiArtist struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+type apiAlbum struct {
+	Name        string      `json:"name"`
+	Artists     []apiArtist `json:"artists"`
+	ReleaseDate string      `json:"release_date"`
+	Images      []struct {
+		URL string `json:"url"`
+	} `json:"images"` // largest first
+}
+
 type apiTrack struct {
-	Name    string `json:"name"`
-	Artists []struct {
-		ID   string `json:"id"`
-		Name string `json:"name"`
-	} `json:"artists"`
+	Name        string      `json:"name"`
+	Artists     []apiArtist `json:"artists"`
+	Album       apiAlbum    `json:"album"`
+	DurationMS  int         `json:"duration_ms"`
+	TrackNumber int         `json:"track_number"`
+	DiscNumber  int         `json:"disc_number"`
 }
 
 func (t apiTrack) artist() string {
@@ -99,11 +114,26 @@ func (t apiTrack) artist() string {
 }
 
 func (t apiTrack) info() TrackInfo {
-	return TrackInfo{
-		Title:  t.Name,
-		Artist: t.artist(),
-		Query:  fmt.Sprintf("%s - %s", t.Name, t.artist()),
+	info := TrackInfo{
+		Title:       t.Name,
+		Artist:      t.artist(),
+		Query:       fmt.Sprintf("%s - %s", t.Name, t.artist()),
+		Duration:    time.Duration(t.DurationMS) * time.Millisecond,
+		Album:       t.Album.Name,
+		ReleaseDate: t.Album.ReleaseDate,
+		TrackNumber: t.TrackNumber,
+		DiscNumber:  t.DiscNumber,
 	}
+	for _, a := range t.Artists {
+		info.Artists = append(info.Artists, a.Name)
+	}
+	if len(t.Album.Artists) > 0 {
+		info.AlbumArtist = t.Album.Artists[0].Name
+	}
+	if len(t.Album.Images) > 0 {
+		info.CoverURL = t.Album.Images[0].URL
+	}
+	return info
 }
 
 func GetTrack(id string) (TrackInfo, error) {
@@ -119,12 +149,17 @@ func GetTrack(id string) (TrackInfo, error) {
 
 func GetAlbum(id string) ([]TrackInfo, error) {
 	var result struct {
+		apiAlbum
 		Tracks struct {
 			Items []apiTrack `json:"items"`
 		} `json:"tracks"`
 	}
 	if err := get("/albums/"+id, &result); err != nil {
 		return nil, err
+	}
+	// Tracks inside an album do not repeat its details.
+	for i := range result.Tracks.Items {
+		result.Tracks.Items[i].Album = result.apiAlbum
 	}
 	return trackInfos(result.Tracks.Items)
 }

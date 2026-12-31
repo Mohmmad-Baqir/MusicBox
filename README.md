@@ -55,6 +55,8 @@ Files are downloaded under `tmp/{session_id}/`:
 | Spotify albums, playlists, artists | `album/`, `playlist/`, `artist/` |
 | YouTube playlists | `{playlist title}/` |
 
+Spotify songs are matched to YouTube videos by length, title and artist, and saved as `Artist - Title.mp3` with Spotify's tags and artwork. Songs without a good match count as failed.
+
 ## ⚠️ Limitations
 Spotify usage is subject to your current API quota. This project is for **educational and personal use only**.
 

@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os/exec"
@@ -19,14 +20,54 @@ const totalPrefix = "musicbox-total:"
 // PrintTotal makes yt-dlp announce the playlist size, which is then reported.
 var PrintTotal = []string{"--print", "before_dl:" + totalPrefix + "%(n_entries)s"}
 
+// EmbedTags fills in the MP3's tags and artwork from the video.
+var EmbedTags = []string{"--embed-metadata", "--embed-thumbnail"}
+
+// Video is a search result.
+type Video struct {
+	ID       string  `json:"id"`
+	Title    string  `json:"title"`
+	Channel  string  `json:"channel"`
+	Duration float64 `json:"duration"` // seconds, 0 if unknown
+}
+
+func (v Video) URL() string { return "https://www.youtube.com/watch?v=" + v.ID }
+
+// Search returns up to limit YouTube videos, in YouTube's order.
+func Search(ctx context.Context, query string, limit int) ([]Video, error) {
+	cmd := command(ctx, "--flat-playlist", "--encoding", "utf-8",
+		"--print", "%(.{id,title,channel,duration})j",
+		"--", fmt.Sprintf("ytsearch%d:%s", limit, query))
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("yt-dlp search failed: %w\n%s", err, stderr.String())
+	}
+	var videos []Video
+	for decoder := json.NewDecoder(bytes.NewReader(out)); decoder.More(); {
+		var v Video
+		if err := decoder.Decode(&v); err != nil {
+			return nil, fmt.Errorf("yt-dlp search: %w", err)
+		}
+		videos = append(videos, v)
+	}
+	return videos, nil
+}
+
+func command(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "yt-dlp", args...)
+	cmd.Cancel = func() error { return kill(cmd.Process) }
+	cmd.WaitDelay = 5 * time.Second
+	return cmd
+}
+
 // DownloadMP3 extracts audio from target (a URL or a yt-dlp search) and returns
 // the paths of the files written, reporting each one as it is saved. On error it
 // still returns the files saved so far. Cancelling ctx stops the download.
 func DownloadMP3(ctx context.Context, report progress.Reporter, target, outputTemplate string, extraArgs ...string) ([]string, error) {
 	args := []string{
 		"-x", "--audio-format", "mp3",
-		"--embed-metadata",
-		"--embed-thumbnail",
 		"-o", outputTemplate,
 		"--print", "after_move:filepath",
 		// Windows would otherwise print paths in a legacy code page, mangling
@@ -37,10 +78,7 @@ func DownloadMP3(ctx context.Context, report progress.Reporter, target, outputTe
 	// "--" stops target from ever being read as an option.
 	args = append(args, "--", target)
 
-	cmd := exec.CommandContext(ctx, "yt-dlp", args...)
-	cmd.Cancel = func() error { return kill(cmd.Process) }
-	cmd.WaitDelay = 5 * time.Second
-
+	cmd := command(ctx, args...)
 	// Kept apart so that a warning is never mistaken for a file path.
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

@@ -4,19 +4,113 @@ import (
 	"MusicBox/internal/progress"
 	"MusicBox/internal/ytdlp"
 	"context"
+	"errors"
 	"fmt"
 	"log"
+	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 )
 
-// downloadAudio finds the track on YouTube and returns the folder it was saved in.
-func downloadAudio(ctx context.Context, track TrackInfo, outputDir string, report progress.Reporter) (string, error) {
-	files, err := ytdlp.DownloadMP3(ctx, report, "ytsearch1:"+track.Query, filepath.Join(outputDir, "%(title)s.%(ext)s"))
+const (
+	searchResults = 10
+	maxAttempts   = 2 // YouTube sometimes refuses a video, so try the runner-up
+)
+
+// downloadAudio finds the track on YouTube, saves it as name.mp3 in outputDir
+// and returns that folder.
+func downloadAudio(ctx context.Context, track TrackInfo, outputDir, name string, report progress.Reporter) (string, error) {
+	videos, err := ytdlp.Search(ctx, track.Query, searchResults)
 	if err != nil {
 		return "", err
 	}
-	return filepath.Dir(files[len(files)-1]), nil
+	videos = rank(track, videos)
+	if len(videos) == 0 {
+		return "", errors.New("no YouTube video matches the track")
+	}
+
+	// Work in a folder of our own: another track may use the same video, and
+	// nothing half-finished is left behind.
+	if err := os.MkdirAll(outputDir, 0755); err != nil {
+		return "", err
+	}
+	workDir, err := os.MkdirTemp(outputDir, ".partial-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(workDir)
+
+	var files []string
+	for _, video := range videos[:min(maxAttempts, len(videos))] {
+		files, err = ytdlp.DownloadMP3(ctx, progress.Discard, video.URL(), filepath.Join(workDir, "audio.%(ext)s"), "--no-playlist")
+		if err == nil || ctx.Err() != nil {
+			break
+		}
+		log.Printf("Video %s for %q failed: %v", video.ID, track.Query, err)
+	}
+	if err != nil {
+		return "", err
+	}
+
+	cover := ""
+	if track.CoverURL != "" {
+		if cover, err = saveCover(ctx, track.CoverURL, workDir); err != nil {
+			log.Printf("No artwork for %q: %v", track.Query, err)
+			cover = ""
+		}
+	}
+	tagged := filepath.Join(workDir, "tagged.mp3")
+	if err := writeTags(ctx, track, files[len(files)-1], cover, tagged); err != nil {
+		return "", err
+	}
+	target := filepath.Join(outputDir, name+".mp3")
+	if err := os.Rename(tagged, target); err != nil {
+		return "", err
+	}
+	report.Saved(target)
+	return outputDir, nil
+}
+
+// fileNames names each track "Artist - Title", numbering any repeats.
+func fileNames(tracks []TrackInfo) []string {
+	names := make([]string, len(tracks))
+	used := make(map[string]bool)
+	for i, t := range tracks {
+		base := fileName(t)
+		name := base
+		// Windows ignores case in file names.
+		for n := 2; used[strings.ToLower(name)]; n++ {
+			name = fmt.Sprintf("%s (%d)", base, n)
+		}
+		used[strings.ToLower(name)] = true
+		names[i] = name
+	}
+	return names
+}
+
+func fileName(t TrackInfo) string {
+	name := t.Title
+	if t.Artist != "" {
+		name = t.Artist + " - " + t.Title
+	}
+	name = strings.Map(func(r rune) rune {
+		if r < ' ' || strings.ContainsRune(`<>:"/\|?*`, r) {
+			return '_'
+		}
+		return r
+	}, name)
+	// Leaves room for the folder within Windows' 260 character path limit, and
+	// stays under Linux's 255 bytes per name.
+	count := 0
+	for i := range name {
+		if count == 100 || i > 200 {
+			name = name[:i]
+			break
+		}
+		count++
+	}
+	return strings.Trim(name, " .")
 }
 
 func DownloadTrack(ctx context.Context, id, baseFolder string, report progress.Reporter) (string, error) {
@@ -25,7 +119,7 @@ func DownloadTrack(ctx context.Context, id, baseFolder string, report progress.R
 		return "", err
 	}
 	report.Total(1)
-	return downloadAudio(ctx, track, filepath.Join(baseFolder, "tracks"), report)
+	return downloadAudio(ctx, track, filepath.Join(baseFolder, "tracks"), fileName(track), report)
 }
 
 func DownloadTrackList(ctx context.Context, id, baseFolder, style string, report progress.Reporter) ([]string, error) {
@@ -54,14 +148,15 @@ func DownloadTrackList(ctx context.Context, id, baseFolder, style string, report
 	var paths []string
 	sem := make(chan struct{}, 5) // limit concurrency to 5 goroutines
 
-	for _, t := range tracks {
+	names := fileNames(tracks)
+	for i, t := range tracks {
 		wg.Add(1)
-		go func(t TrackInfo) {
+		go func(t TrackInfo, name string) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
 
-			path, err := downloadAudio(ctx, t, filepath.Join(baseFolder, style), report)
+			path, err := downloadAudio(ctx, t, filepath.Join(baseFolder, style), name, report)
 			if err != nil {
 				log.Printf("Error downloading %q: %v", t.Query, err)
 				return
@@ -69,7 +164,7 @@ func DownloadTrackList(ctx context.Context, id, baseFolder, style string, report
 			mu.Lock()
 			paths = append(paths, path)
 			mu.Unlock()
-		}(t)
+		}(t, names[i])
 	}
 	wg.Wait()
 	if ctx.Err() != nil {
