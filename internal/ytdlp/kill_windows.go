@@ -6,6 +6,8 @@ import (
 	"strconv"
 )
 
+func prepare(*exec.Cmd) {}
+
 // kill stops the whole process tree: yt-dlp.exe does its work in a child
 // process, which would carry on downloading if only the parent were killed.
 func kill(p *os.Process) error {

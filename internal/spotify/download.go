@@ -2,6 +2,7 @@ package spotify
 
 import (
 	"MusicBox/internal/progress"
+	"MusicBox/internal/utility"
 	"MusicBox/internal/ytdlp"
 	"context"
 	"errors"
@@ -43,7 +44,8 @@ func downloadAudio(ctx context.Context, track TrackInfo, outputDir, name string,
 
 	var files []string
 	for _, video := range videos[:min(maxAttempts, len(videos))] {
-		files, err = ytdlp.DownloadMP3(ctx, progress.Discard, video.URL(), filepath.Join(workDir, "audio.%(ext)s"), "--no-playlist")
+		// Named after the video, or yt-dlp would resume the previous one's file.
+		files, err = ytdlp.DownloadMP3(ctx, progress.Discard, video.URL(), filepath.Join(workDir, video.ID+".%(ext)s"), "--no-playlist")
 		if err == nil || ctx.Err() != nil {
 			break
 		}
@@ -61,11 +63,16 @@ func downloadAudio(ctx context.Context, track TrackInfo, outputDir, name string,
 		}
 	}
 	tagged := filepath.Join(workDir, "tagged.mp3")
-	if err := writeTags(ctx, track, files[len(files)-1], cover, tagged); err != nil {
+	err = writeTags(ctx, track, files[len(files)-1], cover, tagged)
+	if err != nil && cover != "" && ctx.Err() == nil {
+		log.Printf("Leaving out the artwork for %q: %v", track.Query, err)
+		err = writeTags(ctx, track, files[len(files)-1], "", tagged)
+	}
+	if err != nil {
 		return "", err
 	}
 	target := filepath.Join(outputDir, name+".mp3")
-	if err := os.Rename(tagged, target); err != nil {
+	if err := utility.ReplaceFile(tagged, target); err != nil {
 		return "", err
 	}
 	report.Saved(target)

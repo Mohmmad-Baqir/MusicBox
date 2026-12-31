@@ -47,6 +47,17 @@ func TestRank(t *testing.T) {
 			video("other", 359, "Mind Probe", "Glenn Horiuchi Trio - Topic"),
 			video("wrong", 712, "Mercy", "Glenn Horiuchi Trio - Topic"),
 		}, ""},
+		{"Rain", "Sleepy", 180, []ytdlp.Video{video("10 hours", 36000, "Rain", "Sleepy")}, ""},
+		{"Hello", "Obscure Band", 200, []ytdlp.Video{video("namesake", 220, "Adele - Hello", "AdeleVEVO")}, ""},
+		{"Hello", "Obscure Band", 200, []ytdlp.Video{video("reupload", 201, "Hello", "Some Channel")}, "reupload"},
+		{"???", "XXXTENTACION", 120, []ytdlp.Video{
+			video("other", 120, "XXXTENTACION - SAD!", "XXXTENTACION"),
+			video("symbols", 121, "XXXTENTACION - ???", "XXXTENTACION"),
+		}, "symbols"},
+		{"Idol", "YOASOBI", 213, []ytdlp.Video{
+			video("other", 240, "YOASOBI「夜に駆ける」 Official Music Video", "Ayase / YOASOBI"),
+			video("translated", 213, "YOASOBI「アイドル」 Official Music Video", "Ayase / YOASOBI"),
+		}, "translated"},
 	} {
 		track := TrackInfo{Title: tc.title, Artist: tc.artist, Duration: time.Duration(tc.seconds) * time.Second}
 		got := ""

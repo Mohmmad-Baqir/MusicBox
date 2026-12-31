@@ -8,9 +8,14 @@ import (
 	"unicode"
 )
 
-// minScore rejects videos that share little with the track. A matching title
-// and length is enough, since artists may be spelled differently on YouTube.
-const minScore = 50
+const (
+	// minScore rejects videos that share little with the track.
+	minScore = 50
+
+	// closeLength is how many seconds a video may differ from the track when
+	// the title or artist does not match and length has to make up for it.
+	closeLength = 3
+)
 
 // versionWords mark a recording that differs from the plain studio one.
 var versionWords = []string{
@@ -55,22 +60,38 @@ func score(track TrackInfo, v ytdlp.Video) float64 {
 	artist := normalize(track.Artist)
 	fullTitle := normalize(track.Title)
 
-	titleMatch := coverage(normalize(coreTitle(track.Title)), title)
+	reject := math.Inf(-1)
+
+	off := 0.0
+	if length := track.Duration.Seconds(); length > 0 {
+		off = math.Abs(v.Duration - length)
+		// Music videos can have an intro, but nothing near a 10 hour loop.
+		if v.Duration == 0 || off > max(30, length/10) {
+			return reject
+		}
+	}
+	artistMatch := coverage(artist, title+" "+channel)
+	if artistMatch < 0.5 && off > closeLength {
+		return reject // probably someone else's song with the same title
+	}
+	titleMatch := titleCoverage(track.Title, v.Title)
 	if titleMatch < 0.5 {
-		return math.Inf(-1) // another song, however well the rest fits
+		// "Idol" may be listed as "アイドル". Only believe that if all else fits.
+		translated := hasNonLatin(track.Title) != hasNonLatin(v.Title)
+		if !translated || artistMatch < 1 || track.Duration == 0 || off > closeLength {
+			return reject
+		}
+		titleMatch = 0.5
 	}
 	total := 40*titleMatch +
 		15*coverage(fullTitle, title) + // tells "Song" from "Song - 2022 Remaster"
-		30*coverage(artist, title+" "+channel)
+		30*artistMatch
 	if artist != "" && (channel == artist || channel == artist+" topic") {
 		total += 10
 	}
 
-	if v.Duration > 0 && track.Duration > 0 {
-		off := math.Abs(v.Duration - track.Duration.Seconds())
+	if track.Duration > 0 {
 		total += max(40-2*off, -40)
-	} else {
-		total -= 40
 	}
 
 	// The artist counts as expected so that a band called "Live" is no problem.
@@ -90,6 +111,23 @@ func coreTitle(title string) string {
 		core = core[:i]
 	}
 	return core
+}
+
+// titleCoverage is the share of the track's title found in the video's title.
+func titleCoverage(track, video string) float64 {
+	core := coreTitle(track)
+	if words := normalize(core); words != "" {
+		return coverage(words, normalize(video))
+	}
+	// Nothing but symbols, such as "???".
+	if core = strings.TrimSpace(core); core != "" && strings.Contains(video, core) {
+		return 1
+	}
+	return 0
+}
+
+func hasNonLatin(s string) bool {
+	return strings.IndexFunc(s, func(r rune) bool { return unicode.IsLetter(r) && !unicode.Is(unicode.Latin, r) }) >= 0
 }
 
 // coverage is the share of the words in want that also appear in text.

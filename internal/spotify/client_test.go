@@ -19,15 +19,29 @@ func fakeSpotify(t *testing.T, tokenStatus int) {
 		w.Write([]byte(`{"items":{"items":[{"item":{"name":"Song","artists":[{"name":"Band"}]}},{"item":null}]}}`))
 	})
 	mux.HandleFunc("/playlists/empty", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{}`)) })
+	// a3 shares its name with a1, whose songs fill the first search page.
+	mux.HandleFunc("/artists/a3", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{"name":"Band"}`)) })
+	mux.HandleFunc("/artists/a1/albums", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{"items":[]}`)) })
+	mux.HandleFunc("/artists/a3/albums", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{"items":[{"id":"lp"}]}`)) })
+	mux.HandleFunc("/albums/lp", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"name":"LP","tracks":{"items":[
+			{"name":"namesake","artists":[{"id":"a3","name":"Band"}]},
+			{"name":"Deep Cut","artists":[{"id":"a3","name":"Band"}]},
+			{"name":"Guest","artists":[{"id":"a9","name":"Other"}]}]}}`))
+	})
 	mux.HandleFunc("/artists/a1", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{"name":"Band"}`)) })
 	mux.HandleFunc("/search", func(w http.ResponseWriter, r *http.Request) {
 		if q := r.URL.Query().Get("q"); q != `artist:"Band"` {
 			t.Errorf("searched for %q", q)
 		}
-		w.Write([]byte(`{"tracks":{"items":[
+		if r.URL.Query().Get("offset") == "10" {
+			w.Write([]byte(`{"tracks":{"next":null,"items":[{"name":"Namesake","artists":[{"id":"a3","name":"Band"}]}]}}`))
+			return
+		}
+		w.Write([]byte(`{"tracks":{"next":"more","items":[
 			{"name":"Song","artists":[{"id":"a1","name":"Band"}]},
 			{"name":"Duet","artists":[{"id":"a2","name":"Other"},{"id":"a1","name":"Band"}]},
-			{"name":"Namesake","artists":[{"id":"a3","name":"Band"}]}]}}`))
+			{"name":"Unrelated","artists":[{"id":"a4","name":"Band"}]}]}}`))
 	})
 	// Three pages of a playlist and two of an album. A failing page must not
 	// pass for a short list.
@@ -97,6 +111,14 @@ func TestGetArtist(t *testing.T) {
 	fakeSpotify(t, http.StatusOK)
 	list, err := GetArtist("a1")
 	if tracks := list.Tracks; err != nil || list.Name != "Band" || len(tracks) != 2 || tracks[0].Title != "Song" || tracks[1].Title != "Duet" {
+		t.Errorf("got %+v, %v", list, err)
+	}
+}
+
+func TestGetArtistWithSharedName(t *testing.T) {
+	fakeSpotify(t, http.StatusOK)
+	list, err := GetArtist("a3")
+	if tracks := list.Tracks; err != nil || len(tracks) != 2 || tracks[0].Title != "Namesake" || tracks[1].Title != "Deep Cut" || tracks[1].Album != "LP" {
 		t.Errorf("got %+v, %v", list, err)
 	}
 }

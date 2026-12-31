@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -35,9 +36,10 @@ func (v Video) URL() string { return "https://www.youtube.com/watch?v=" + v.ID }
 
 // Search returns up to limit YouTube videos, in YouTube's order.
 func Search(ctx context.Context, query string, limit int) ([]Video, error) {
-	cmd := command(ctx, "--flat-playlist", "--encoding", "utf-8",
+	cmd, done := command(ctx, "--flat-playlist", "--encoding", "utf-8",
 		"--print", "%(.{id,title,channel,duration})j",
 		"--", fmt.Sprintf("ytsearch%d:%s", limit, query))
+	defer done()
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -55,11 +57,41 @@ func Search(ctx context.Context, query string, limit int) ([]Video, error) {
 	return videos, nil
 }
 
-func command(ctx context.Context, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, "yt-dlp", args...)
+var (
+	base, stopAll = context.WithCancel(context.Background())
+	running       sync.WaitGroup
+)
+
+// Shutdown stops every running yt-dlp. Call it before exiting: they would
+// otherwise carry on without the server.
+func Shutdown() {
+	stopAll()
+	stopped := make(chan struct{})
+	go func() {
+		running.Wait()
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+	}
+}
+
+// command prepares a yt-dlp run that ends when ctx is cancelled or on Shutdown.
+// Call done once it has finished.
+func command(ctx context.Context, args ...string) (cmd *exec.Cmd, done func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	unlink := context.AfterFunc(base, cancel)
+	running.Add(1)
+	cmd = exec.CommandContext(ctx, "yt-dlp", args...)
+	prepare(cmd)
 	cmd.Cancel = func() error { return kill(cmd.Process) }
 	cmd.WaitDelay = 5 * time.Second
-	return cmd
+	return cmd, func() {
+		unlink()
+		cancel()
+		running.Done()
+	}
 }
 
 // DownloadMP3 extracts audio from target (a URL or a yt-dlp search) and returns
@@ -78,7 +110,8 @@ func DownloadMP3(ctx context.Context, report progress.Reporter, target, outputTe
 	// "--" stops target from ever being read as an option.
 	args = append(args, "--", target)
 
-	cmd := command(ctx, args...)
+	cmd, done := command(ctx, args...)
+	defer done()
 	// Kept apart so that a warning is never mistaken for a file path.
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

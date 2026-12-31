@@ -39,6 +39,18 @@ func fakeYtDlp(args []string) int {
 	}
 	dir := filepath.Dir(args[slices.Index(args, "-o")+1])
 	song := filepath.Join(dir, "song.mp3")
+	if strings.Contains(target, "exclusive") {
+		// Two downloads writing the same temporary file break each other.
+		part := filepath.Join(dir, "song.part")
+		os.MkdirAll(dir, 0755)
+		f, err := os.OpenFile(part, os.O_CREATE|os.O_EXCL, 0644)
+		if err != nil {
+			return 1
+		}
+		time.Sleep(time.Second)
+		f.Close()
+		os.Remove(part)
+	}
 	if os.MkdirAll(dir, 0755) != nil || os.WriteFile(song, []byte("audio"), 0644) != nil {
 		return 1
 	}
@@ -131,6 +143,30 @@ func TestDownloadListAndServe(t *testing.T) {
 		}
 		if code, _ := post(t, owner, server.URL+"/playlist", url.Values{"path": {path}}); code != 404 {
 			t.Errorf("listed outside the session via %q: %d", path, code)
+		}
+	}
+}
+
+func TestSameVideoTwiceAtOnce(t *testing.T) {
+	server, _ := setup(t)
+	c := newClient()
+	form := url.Values{"url": {"https://youtu.be/exclusive"}}
+	post(t, c, server.URL+"/download", url.Values{"url": {"https://youtu.be/abc"}}) // starts the session
+	codes := make(chan int, 2)
+	for range 2 {
+		go func() {
+			resp, err := c.PostForm(server.URL+"/download", form)
+			if err != nil {
+				codes <- 0
+				return
+			}
+			resp.Body.Close()
+			codes <- resp.StatusCode
+		}()
+	}
+	for range 2 {
+		if code := <-codes; code != 200 {
+			t.Errorf("got %d", code)
 		}
 	}
 }

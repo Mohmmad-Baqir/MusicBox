@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -118,6 +120,7 @@ type apiAlbum struct {
 }
 
 type apiTrack struct {
+	ID          string      `json:"id"`
 	Name        string      `json:"name"`
 	Artists     []apiArtist `json:"artists"`
 	Album       apiAlbum    `json:"album"`
@@ -168,30 +171,46 @@ func GetTrack(id string) (TrackInfo, error) {
 }
 
 func GetAlbum(id string) (TrackList, error) {
+	album, tracks, err := albumTracks(id)
+	if err != nil {
+		return TrackList{}, err
+	}
+	name := album.Name
+	if len(album.Artists) > 0 {
+		name = album.Artists[0].Name + " - " + name
+	}
+	return trackList(name, tracks)
+}
+
+func albumTracks(id string) (apiAlbum, []apiTrack, error) {
 	var result struct {
 		apiAlbum
 		Tracks page[apiTrack] `json:"tracks"`
 	}
 	if err := get("/albums/"+id, &result); err != nil {
-		return TrackList{}, err
+		return apiAlbum{}, nil, err
 	}
 	tracks, err := allItems(result.Tracks, "/albums/"+id+"/tracks", 50)
 	if err != nil {
-		return TrackList{}, err
+		return apiAlbum{}, nil, err
 	}
 	// Tracks inside an album do not repeat its details.
 	for i := range tracks {
 		tracks[i].Album = result.apiAlbum
 	}
-	name := result.Name
-	if len(result.Artists) > 0 {
-		name = result.Artists[0].Name + " - " + name
-	}
-	return trackList(name, tracks)
+	return result.apiAlbum, tracks, nil
 }
+
+const (
+	artistSongs  = 10 // as many as Spotify's top tracks used to have
+	searchPages  = 5
+	artistAlbums = 5
+)
 
 // GetArtist returns some of the artist's songs. Spotify removed its top tracks
 // endpoint in February 2026, so this searches by name and keeps exact matches.
+// Songs by a more popular artist of the same name can crowd out the results, in
+// which case the rest comes from the artist's albums.
 func GetArtist(id string) (TrackList, error) {
 	var artist struct {
 		Name string `json:"name"`
@@ -203,28 +222,56 @@ func GetArtist(id string) (TrackList, error) {
 		return TrackList{}, errors.New("spotify returned an artist without a name")
 	}
 
-	query := url.Values{
-		"type":   {"track"},
-		"market": {"US"},
-		"limit":  {"10"}, // the most Spotify allows
-		"q":      {`artist:"` + strings.ReplaceAll(artist.Name, `"`, "") + `"`},
-	}
-	var result struct {
-		Tracks struct {
-			Items []apiTrack `json:"items"`
-		} `json:"tracks"`
-	}
-	if err := get("/search?"+query.Encode(), &result); err != nil {
-		return TrackList{}, err
-	}
 	var tracks []apiTrack
-	for _, t := range result.Tracks.Items {
-		// Other artists can share the name.
-		for _, a := range t.Artists {
-			if a.ID == id {
+	seen := make(map[string]bool)
+	add := func(found []apiTrack) {
+		for _, t := range found {
+			// The same song is often on a single and an album.
+			title := strings.ToLower(t.Name)
+			byArtist := slices.ContainsFunc(t.Artists, func(a apiArtist) bool { return a.ID == id })
+			if byArtist && !seen[title] && len(tracks) < artistSongs {
+				seen[title] = true
 				tracks = append(tracks, t)
+			}
+		}
+	}
+
+	offset := 0
+	for n := 0; n < searchPages && len(tracks) < artistSongs; n++ {
+		query := url.Values{
+			"type":   {"track"},
+			"market": {"US"},
+			"limit":  {"10"}, // the most Spotify allows
+			"offset": {strconv.Itoa(offset)},
+			"q":      {`artist:"` + strings.ReplaceAll(artist.Name, `"`, "") + `"`},
+		}
+		var result struct {
+			Tracks page[apiTrack] `json:"tracks"`
+		}
+		if err := get("/search?"+query.Encode(), &result); err != nil {
+			return TrackList{}, err
+		}
+		add(result.Tracks.Items)
+		if result.Tracks.Next == "" {
+			break
+		}
+		offset += 10
+	}
+
+	if len(tracks) < artistSongs {
+		var albums page[apiTrack] // only the IDs are needed
+		if err := get(fmt.Sprintf("/artists/%s/albums?include_groups=album,single&market=US&limit=%d", id, artistAlbums), &albums); err != nil {
+			return TrackList{}, err
+		}
+		for _, album := range albums.Items {
+			if len(tracks) >= artistSongs {
 				break
 			}
+			_, found, err := albumTracks(album.ID)
+			if err != nil {
+				return TrackList{}, err
+			}
+			add(found)
 		}
 	}
 	return trackList(artist.Name, tracks)

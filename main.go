@@ -6,10 +6,13 @@ import (
 	"MusicBox/internal/jobs"
 	"MusicBox/internal/session"
 	"MusicBox/internal/youtube"
+	"MusicBox/internal/ytdlp"
 	"crypto/rand"
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/gorilla/mux"
@@ -48,6 +51,13 @@ func main() {
 		Handler:           newRouter(limiter, manager),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
+	go func() {
+		stop := make(chan os.Signal, 1)
+		signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
+		<-stop
+		ytdlp.Shutdown()
+		os.Exit(0)
+	}()
 	log.Printf("Listening on %s", addr)
 	log.Fatal(server.ListenAndServe())
 }
