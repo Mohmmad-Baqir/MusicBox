@@ -47,7 +47,7 @@ curl -c jar -b jar http://127.0.0.1:3000/download -d url=https://youtu.be/VIDEO_
 ```
 
 ## 📂 Folder Structure
-Files are downloaded under `tmp/{session_id}/`:
+Files are downloaded under `tmp/{session_id}/`. A session's folder is deleted once it has not been used for 24 hours, so copy anything you want to keep:
 
 | Source | Folder |
 |--------|--------|

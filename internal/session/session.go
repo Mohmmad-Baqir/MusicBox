@@ -27,7 +27,17 @@ func Init(secret []byte) {
 	}
 }
 
-// Folder returns the download folder of the request's session, if it has one.
+// downloadRoot holds one folder per session.
+func downloadRoot() (string, error) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(cwd, "tmp"), nil
+}
+
+// Folder returns the download folder of the request's session, if it has one, and
+// marks it as used so that it is not cleaned up.
 func Folder(r *http.Request) (string, bool) {
 	// An undecodable cookie (expired, or signed with an old key) comes back as
 	// an empty session, which is treated as having none.
@@ -36,11 +46,14 @@ func Folder(r *http.Request) (string, bool) {
 	if uuid.Validate(id) != nil {
 		return "", false
 	}
-	cwd, err := os.Getwd()
+	root, err := downloadRoot()
 	if err != nil {
 		return "", false
 	}
-	return filepath.Join(cwd, "tmp", id), true
+	folder := filepath.Join(root, id)
+	// Fails if nothing was downloaded yet, which is fine.
+	_ = os.Chtimes(folder, time.Now(), time.Now())
+	return folder, true
 }
 
 // Refresh restarts the session cookie's expiry.
@@ -59,15 +72,14 @@ func EnsureFolder(w http.ResponseWriter, r *http.Request) (string, error) {
 		if err := sess.Save(r, w); err != nil {
 			return "", err
 		}
-		cwd, err := os.Getwd()
+		root, err := downloadRoot()
 		if err != nil {
 			return "", err
 		}
-		folder = filepath.Join(cwd, "tmp", id)
+		folder = filepath.Join(root, id)
 	}
 	if err := os.MkdirAll(folder, 0755); err != nil {
 		return "", err
 	}
-	_ = os.Chtimes(folder, time.Now(), time.Now())
 	return folder, nil
 }

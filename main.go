@@ -22,6 +22,8 @@ const (
 
 	maxRunningJobs = 2
 	keepJobs       = time.Hour
+
+	keepDownloads = 24 * time.Hour
 )
 
 func main() {
@@ -30,6 +32,7 @@ func main() {
 	}
 
 	session.Init(sessionKey())
+	session.StartCleaner(time.Hour, keepDownloads)
 	limiter := Limiter.New(downloadLimit, downloadWindow)
 	limiter.StartCleaner(time.Minute)
 
