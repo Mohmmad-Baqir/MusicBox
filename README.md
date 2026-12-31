@@ -2,6 +2,12 @@
 
 **MusicBox** is an API-only Spotify + YouTube audio downloader built in Go. It uses the [Spotify Web API](https://developer.spotify.com/documentation/web-api) to fetch metadata for tracks, albums, playlists, and artists, and downloads the corresponding MP3 files using [yt-dlp](https://github.com/yt-dlp/yt-dlp). It features session-based folders, embedded metadata and thumbnails, concurrent downloads using goroutines, and a per-IP rate limiter.
 
+**[See the showcase](https://claude.ai/artifact/1GrHpQWCu4T2j5G6CbuvDP)**: a short demo video, and how the server and its Android app was built.
+
+[![Library, player, queue and downloads in the Android app](docs/screenshots.jpg)](https://claude.ai/artifact/1GrHpQWCu4T2j5G6CbuvDP)
+
+The songs, artists and covers in the pictures are made up.
+
 ## 🚀 Tech Stack
 - **Language:** Go (Golang)
 - **Frameworks:** `net/http`, [Gorilla Mux](https://github.com/gorilla/mux), [Gorilla Sessions](https://github.com/gorilla/sessions)
