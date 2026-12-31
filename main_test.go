@@ -5,6 +5,7 @@ import (
 	"MusicBox/internal/jobs"
 	"MusicBox/internal/session"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -12,32 +13,68 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
 
-// Stands in for yt-dlp: writes one mp3 to the output folder and warns on stderr.
-// URLs containing "broken" fail, "slow" ones hang after saving the song, and
+// TestMain lets the test binary stand in for yt-dlp, which works on every
+// platform, unlike a shell script.
+func TestMain(m *testing.M) {
+	if os.Getenv("FAKE_YTDLP") != "" {
+		os.Exit(fakeYtDlp(os.Args[1:]))
+	}
+	os.Exit(m.Run())
+}
+
+// fakeYtDlp writes one mp3 to the output folder and warns on stderr. URLs
+// containing "broken" fail, "slow" ones hang after saving the song, and
 // "partial" ones save one song of three and then fail.
-const fakeYtDlp = `#!/bin/sh
-for last; do :; done
-case "$last" in *broken*) echo nope >&2; exit 1;; esac
-while [ "$1" != "-o" ]; do shift; done
-dir=$(dirname "$2")
-mkdir -p "$dir"
-printf audio > "$dir/song.mp3"
-case "$last" in *partial*) echo "musicbox-total:3";; esac
-echo "$dir/song.mp3"
-case "$last" in *slow*) exec sleep 30;; *partial*) exit 1;; esac
-echo "WARNING: something" >&2
-`
+func fakeYtDlp(args []string) int {
+	target := args[len(args)-1]
+	if strings.Contains(target, "broken") {
+		return 1
+	}
+	dir := filepath.Dir(args[slices.Index(args, "-o")+1])
+	song := filepath.Join(dir, "song.mp3")
+	if os.MkdirAll(dir, 0755) != nil || os.WriteFile(song, []byte("audio"), 0644) != nil {
+		return 1
+	}
+	if strings.Contains(target, "partial") {
+		fmt.Println("musicbox-total:3")
+	}
+	fmt.Println(song)
+	fmt.Fprintln(os.Stderr, "WARNING: something")
+	if strings.Contains(target, "slow") {
+		time.Sleep(30 * time.Second)
+	}
+	if strings.Contains(target, "partial") {
+		return 1
+	}
+	return 0
+}
 
 func setup(t *testing.T) (server *httptest.Server, workDir string) {
-	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "yt-dlp"), []byte(fakeYtDlp), 0755); err != nil {
+	self, err := os.Executable()
+	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	binary, err := os.ReadFile(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := "yt-dlp"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, name), binary, 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAKE_YTDLP", "1")
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	workDir = t.TempDir()
 	t.Chdir(workDir)
 	session.Init([]byte("test-key"))

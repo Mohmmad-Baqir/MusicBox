@@ -29,12 +29,16 @@ func DownloadMP3(ctx context.Context, report progress.Reporter, target, outputTe
 		"--embed-thumbnail",
 		"-o", outputTemplate,
 		"--print", "after_move:filepath",
+		// Windows would otherwise print paths in a legacy code page, mangling
+		// titles that are not plain English.
+		"--encoding", "utf-8",
 	}
 	args = append(args, extraArgs...)
 	// "--" stops target from ever being read as an option.
 	args = append(args, "--", target)
 
 	cmd := exec.CommandContext(ctx, "yt-dlp", args...)
+	cmd.Cancel = func() error { return kill(cmd.Process) }
 	cmd.WaitDelay = 5 * time.Second
 
 	// Kept apart so that a warning is never mistaken for a file path.
