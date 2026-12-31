@@ -14,7 +14,9 @@ FROM python:3.12-slim
 
 # Install yt-dlp dependencies
 RUN apt-get update && apt-get install -y ffmpeg wget curl ca-certificates && rm -rf /var/lib/apt/lists/*
-RUN pip install --no-cache-dir yt-dlp
+# yt-dlp needs its default extras and Deno to get past YouTube's checks
+RUN pip install --no-cache-dir "yt-dlp[default]"
+COPY --from=denoland/deno:bin-2.9.10 /deno /usr/local/bin/deno
 
 # Create app directory
 WORKDIR /app

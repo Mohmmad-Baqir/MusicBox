@@ -13,6 +13,13 @@
 go run .
 ```
 
+Or with Docker, which includes `yt-dlp`, `ffmpeg` and Deno. The keys are read from `.env` when it starts and songs are saved in the `musicbox` volume:
+
+```bash
+docker build -t musicbox .
+docker run --rm --env-file .env -p 127.0.0.1:3000:3000 -v musicbox:/app/tmp musicbox
+```
+
 ## 🛠 Environment Variables
 Copy `.env.example` to `.env` and fill it in. `.env` is git-ignored; never commit it.
 
@@ -22,7 +29,7 @@ Copy `.env.example` to `.env` and fill it in. `.env` is git-ignored; never commi
 | `SESSION_KEY` | Signs session cookies. A random key is used per run if unset |
 | `ADDR` | Listen address, default `127.0.0.1:3000` |
 
-Ensure that `yt-dlp` and `ffmpeg` are installed and available in your system path.
+Without Docker, `yt-dlp`, `ffmpeg` and [Deno](https://deno.com), which `yt-dlp` uses for YouTube, must be installed and available in your system path.
 
 ## 📡 API Endpoints
 All endpoints take form data and rely on the session cookie set by `/download` or `/jobs`.
