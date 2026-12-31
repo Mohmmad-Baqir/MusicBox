@@ -52,7 +52,7 @@ Files are downloaded under `tmp/{session_id}/`:
 | Source | Folder |
 |--------|--------|
 | Single tracks | `tracks/` |
-| Spotify albums, playlists, artists | `album/`, `playlist/`, `artist/` |
+| Spotify albums, playlists, artists | `album/{name} [{id}]/`, `playlist/{name} [{id}]/`, `artist/{name} [{id}]/`, with the first 6 characters of the Spotify ID |
 | YouTube playlists | `{playlist title}/` |
 
 Spotify songs are matched to YouTube videos by length, title and artist, and saved as `Artist - Title.mp3` with Spotify's tags and artwork. Songs without a good match count as failed.

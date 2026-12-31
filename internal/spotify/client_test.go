@@ -67,12 +67,12 @@ func fakeSpotify(t *testing.T, tokenStatus int) {
 
 func TestGetPlaylistTracks(t *testing.T) {
 	fakeSpotify(t, http.StatusOK)
-	tracks, err := GetPlaylistTracks("ok")
-	if err != nil || len(tracks) != 1 || tracks[0].Query != "Song - Band" {
-		t.Errorf("got %+v, %v", tracks, err)
+	list, err := GetPlaylist("ok")
+	if tracks := list.Tracks; err != nil || len(tracks) != 1 || tracks[0].Query != "Song - Band" {
+		t.Errorf("got %+v, %v", list, err)
 	}
 	for _, id := range []string{"empty", "missing"} {
-		if _, err := GetPlaylistTracks(id); err == nil {
+		if _, err := GetPlaylist(id); err == nil {
 			t.Errorf("%s: expected an error", id)
 		}
 	}
@@ -80,24 +80,24 @@ func TestGetPlaylistTracks(t *testing.T) {
 
 func TestReadsEveryPage(t *testing.T) {
 	fakeSpotify(t, http.StatusOK)
-	tracks, err := GetPlaylistTracks("long")
-	if err != nil || len(tracks) != 3 || tracks[2].Title != "4" {
-		t.Errorf("playlist: got %+v, %v", tracks, err)
+	list, err := GetPlaylist("long")
+	if tracks := list.Tracks; err != nil || len(tracks) != 3 || tracks[2].Title != "4" {
+		t.Errorf("playlist: got %+v, %v", list, err)
 	}
-	tracks, err = GetAlbum("long")
-	if err != nil || len(tracks) != 2 || tracks[1].Title != "2" || tracks[1].Album != "LP" {
-		t.Errorf("album: got %+v, %v", tracks, err)
+	list, err = GetAlbum("long")
+	if tracks := list.Tracks; err != nil || list.Name != "LP" || len(tracks) != 2 || tracks[1].Title != "2" || tracks[1].Album != "LP" {
+		t.Errorf("album: got %+v, %v", list, err)
 	}
-	if tracks, err := GetPlaylistTracks("cut"); err == nil {
-		t.Errorf("a missing page went unnoticed: %+v", tracks)
+	if list, err := GetPlaylist("cut"); err == nil {
+		t.Errorf("a missing page went unnoticed: %+v", list)
 	}
 }
 
 func TestGetArtist(t *testing.T) {
 	fakeSpotify(t, http.StatusOK)
-	tracks, err := GetArtist("a1")
-	if err != nil || len(tracks) != 2 || tracks[0].Title != "Song" || tracks[1].Title != "Duet" {
-		t.Errorf("got %+v, %v", tracks, err)
+	list, err := GetArtist("a1")
+	if tracks := list.Tracks; err != nil || list.Name != "Band" || len(tracks) != 2 || tracks[0].Title != "Song" || tracks[1].Title != "Duet" {
+		t.Errorf("got %+v, %v", list, err)
 	}
 }
 

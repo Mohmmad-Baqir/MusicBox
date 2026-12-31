@@ -167,36 +167,40 @@ func GetTrack(id string) (TrackInfo, error) {
 	return track.info(), nil
 }
 
-func GetAlbum(id string) ([]TrackInfo, error) {
+func GetAlbum(id string) (TrackList, error) {
 	var result struct {
 		apiAlbum
 		Tracks page[apiTrack] `json:"tracks"`
 	}
 	if err := get("/albums/"+id, &result); err != nil {
-		return nil, err
+		return TrackList{}, err
 	}
 	tracks, err := allItems(result.Tracks, "/albums/"+id+"/tracks", 50)
 	if err != nil {
-		return nil, err
+		return TrackList{}, err
 	}
 	// Tracks inside an album do not repeat its details.
 	for i := range tracks {
 		tracks[i].Album = result.apiAlbum
 	}
-	return trackInfos(tracks)
+	name := result.Name
+	if len(result.Artists) > 0 {
+		name = result.Artists[0].Name + " - " + name
+	}
+	return trackList(name, tracks)
 }
 
 // GetArtist returns some of the artist's songs. Spotify removed its top tracks
 // endpoint in February 2026, so this searches by name and keeps exact matches.
-func GetArtist(id string) ([]TrackInfo, error) {
+func GetArtist(id string) (TrackList, error) {
 	var artist struct {
 		Name string `json:"name"`
 	}
 	if err := get("/artists/"+id, &artist); err != nil {
-		return nil, err
+		return TrackList{}, err
 	}
 	if artist.Name == "" {
-		return nil, errors.New("spotify returned an artist without a name")
+		return TrackList{}, errors.New("spotify returned an artist without a name")
 	}
 
 	query := url.Values{
@@ -211,7 +215,7 @@ func GetArtist(id string) ([]TrackInfo, error) {
 		} `json:"tracks"`
 	}
 	if err := get("/search?"+query.Encode(), &result); err != nil {
-		return nil, err
+		return TrackList{}, err
 	}
 	var tracks []apiTrack
 	for _, t := range result.Tracks.Items {
@@ -223,33 +227,34 @@ func GetArtist(id string) ([]TrackInfo, error) {
 			}
 		}
 	}
-	return trackInfos(tracks)
+	return trackList(artist.Name, tracks)
 }
 
-func GetPlaylistTracks(id string) ([]TrackInfo, error) {
+func GetPlaylist(id string) (TrackList, error) {
 	type entry struct {
 		Item apiTrack `json:"item"`
 	}
 	var result struct {
+		Name  string      `json:"name"`
 		Items page[entry] `json:"items"`
 	}
 	if err := get("/playlists/"+id, &result); err != nil {
-		return nil, err
+		return TrackList{}, err
 	}
 	entries, err := allItems(result.Items, "/playlists/"+id+"/items", 100)
 	if err != nil {
-		return nil, err
+		return TrackList{}, err
 	}
 	var tracks []apiTrack
 	for _, e := range entries {
 		tracks = append(tracks, e.Item)
 	}
-	return trackInfos(tracks)
+	return trackList(result.Name, tracks)
 }
 
-// trackInfos skips nameless entries (removed or unavailable tracks), which would
+// trackList skips nameless entries (removed or unavailable tracks), which would
 // otherwise search YouTube for " - " and download something unrelated.
-func trackInfos(tracks []apiTrack) ([]TrackInfo, error) {
+func trackList(name string, tracks []apiTrack) (TrackList, error) {
 	var infos []TrackInfo
 	for _, t := range tracks {
 		if t.Name != "" {
@@ -257,7 +262,7 @@ func trackInfos(tracks []apiTrack) ([]TrackInfo, error) {
 		}
 	}
 	if len(infos) == 0 {
-		return nil, errors.New("spotify returned no tracks")
+		return TrackList{}, errors.New("spotify returned no tracks")
 	}
-	return infos, nil
+	return TrackList{Name: name, Tracks: infos}, nil
 }

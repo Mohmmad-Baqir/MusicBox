@@ -15,3 +15,9 @@ type TrackInfo struct {
 	DiscNumber  int
 	CoverURL    string
 }
+
+// TrackList is a playlist, an album or some songs by one artist.
+type TrackList struct {
+	Name   string
+	Tracks []TrackInfo
+}

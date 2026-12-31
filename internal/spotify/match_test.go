@@ -76,6 +76,19 @@ func TestFileNames(t *testing.T) {
 	}
 }
 
+func TestFolderName(t *testing.T) {
+	for _, tc := range [][3]string{
+		{"Rock", "abcdefgh", "Rock [abcdef]"},
+		{"Rock", "xyz12345", "Rock [xyz123]"},
+		{"../..", "abcdefgh", "_ [abcdef]"},
+		{"", "abcdefgh", "[abcdef]"},
+	} {
+		if got := folderName(tc[0], tc[1]); got != tc[2] {
+			t.Errorf("%q: got %q, want %q", tc[0], got, tc[2])
+		}
+	}
+}
+
 func TestWriteTags(t *testing.T) {
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
 		t.Skip("ffmpeg is not installed")

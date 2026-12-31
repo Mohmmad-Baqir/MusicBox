@@ -94,17 +94,29 @@ func fileName(t TrackInfo) string {
 	if t.Artist != "" {
 		name = t.Artist + " - " + t.Title
 	}
+	return safeName(name, 80)
+}
+
+// folderName includes part of the Spotify ID, as different playlists can share a
+// name. Downloading the same one again reuses its folder.
+func folderName(name, id string) string {
+	return strings.TrimSpace(safeName(name, 40) + " [" + id[:min(6, len(id))] + "]")
+}
+
+// safeName makes name usable as a file or folder name on any system, keeping at
+// most limit characters.
+func safeName(name string, limit int) string {
 	name = strings.Map(func(r rune) rune {
 		if r < ' ' || strings.ContainsRune(`<>:"/\|?*`, r) {
 			return '_'
 		}
 		return r
 	}, name)
-	// Leaves room for the folder within Windows' 260 character path limit, and
-	// stays under Linux's 255 bytes per name.
+	// Short names keep the whole path near Windows' 260 character limit. Linux
+	// allows 255 bytes per name.
 	count := 0
 	for i := range name {
-		if count == 100 || i > 200 {
+		if count == limit || i > 200 {
 			name = name[:i]
 			break
 		}
@@ -124,16 +136,16 @@ func DownloadTrack(ctx context.Context, id, baseFolder string, report progress.R
 
 func DownloadTrackList(ctx context.Context, id, baseFolder, style string, report progress.Reporter) ([]string, error) {
 	var (
-		tracks []TrackInfo
-		err    error
+		list TrackList
+		err  error
 	)
 	switch style {
 	case "playlist":
-		tracks, err = GetPlaylistTracks(id)
+		list, err = GetPlaylist(id)
 	case "album":
-		tracks, err = GetAlbum(id)
+		list, err = GetAlbum(id)
 	case "artist":
-		tracks, err = GetArtist(id)
+		list, err = GetArtist(id)
 	default:
 		err = fmt.Errorf("unsupported Spotify type %q", style)
 	}
@@ -141,6 +153,8 @@ func DownloadTrackList(ctx context.Context, id, baseFolder, style string, report
 		return nil, err
 	}
 
+	tracks := list.Tracks
+	folder := filepath.Join(baseFolder, style, folderName(list.Name, id))
 	report.Total(len(tracks))
 
 	var wg sync.WaitGroup
@@ -156,7 +170,7 @@ func DownloadTrackList(ctx context.Context, id, baseFolder, style string, report
 			sem <- struct{}{}
 			defer func() { <-sem }()
 
-			path, err := downloadAudio(ctx, t, filepath.Join(baseFolder, style), name, report)
+			path, err := downloadAudio(ctx, t, folder, name, report)
 			if err != nil {
 				log.Printf("Error downloading %q: %v", t.Query, err)
 				return
