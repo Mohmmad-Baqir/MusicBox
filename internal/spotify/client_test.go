@@ -75,8 +75,7 @@ func fakeSpotify(t *testing.T, tokenStatus int) {
 		server.Close()
 		tokenURL, apiURL, token = oldToken, oldAPI, ""
 	})
-	t.Setenv("CLIENT_ID", "id")
-	t.Setenv("CLIENT_SECRET", "secret")
+	SetCredentials("id", "secret")
 }
 
 func TestGetPlaylistTracks(t *testing.T) {

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,10 +19,27 @@ var (
 
 	httpClient = &http.Client{Timeout: 15 * time.Second}
 
-	tokenMu   sync.Mutex
-	token     string
-	expiresAt time.Time
+	tokenMu                sync.Mutex
+	clientID, clientSecret string
+	token                  string
+	expiresAt              time.Time
 )
+
+// ErrRejected means that Spotify does not accept the credentials.
+var ErrRejected = errors.New("spotify does not accept the client ID and secret")
+
+// SetCredentials changes the Spotify app used from the next request on.
+func SetCredentials(id, secret string) {
+	tokenMu.Lock()
+	defer tokenMu.Unlock()
+	clientID, clientSecret, token = id, secret, ""
+}
+
+// CheckCredentials asks Spotify for a token without keeping it.
+func CheckCredentials(id, secret string) error {
+	_, _, err := requestToken(id, secret)
+	return err
+}
 
 func accessToken() (string, error) {
 	tokenMu.Lock()
@@ -32,17 +48,21 @@ func accessToken() (string, error) {
 		return token, nil
 	}
 
-	clientID, clientSecret := os.Getenv("CLIENT_ID"), os.Getenv("CLIENT_SECRET")
 	if clientID == "" || clientSecret == "" {
-		return "", errors.New("CLIENT_ID and CLIENT_SECRET must be set")
+		return "", errors.New("the Spotify client ID and secret are not set")
 	}
+	var err error
+	token, expiresAt, err = requestToken(clientID, clientSecret)
+	return token, err
+}
 
+func requestToken(id, secret string) (string, time.Time, error) {
 	data := url.Values{"grant_type": {"client_credentials"}}
 	req, err := http.NewRequest("POST", tokenURL, strings.NewReader(data.Encode()))
 	if err != nil {
-		return "", err
+		return "", time.Time{}, err
 	}
-	req.SetBasicAuth(clientID, clientSecret)
+	req.SetBasicAuth(id, secret)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
 	var body struct {
@@ -50,11 +70,19 @@ func accessToken() (string, error) {
 		ExpiresIn   int    `json:"expires_in"`
 	}
 	if err := doJSON(req, &body); err != nil {
-		return "", fmt.Errorf("spotify token: %w", err)
+		var status statusError
+		if errors.As(err, &status) && (status == http.StatusBadRequest || status == http.StatusUnauthorized) {
+			return "", time.Time{}, ErrRejected
+		}
+		return "", time.Time{}, fmt.Errorf("spotify token: %w", err)
 	}
-	token = body.AccessToken
-	expiresAt = time.Now().Add(time.Duration(body.ExpiresIn-30) * time.Second)
-	return token, nil
+	return body.AccessToken, time.Now().Add(time.Duration(body.ExpiresIn-30) * time.Second), nil
+}
+
+type statusError int
+
+func (e statusError) Error() string {
+	return fmt.Sprintf("unexpected status %d %s", int(e), http.StatusText(int(e)))
 }
 
 func doJSON(req *http.Request, out any) error {
@@ -64,7 +92,7 @@ func doJSON(req *http.Request, out any) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("unexpected status %s", resp.Status)
+		return statusError(resp.StatusCode)
 	}
 	return json.NewDecoder(resp.Body).Decode(out)
 }

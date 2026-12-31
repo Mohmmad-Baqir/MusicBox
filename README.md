@@ -9,25 +9,47 @@
 - **Containerization:** Docker
 
 ## 📦 Running the App
+
+### Server and phone app together
+You only need [Docker Desktop](https://www.docker.com/products/docker-desktop/). It runs the server with `yt-dlp`, `ffmpeg` and Deno included.
+
+1. Double-click `start.cmd`. The first start takes a few minutes, and then the settings page opens.
+2. Enter your Spotify client ID and secret there. MusicBox checks them with Spotify before saving.
+3. Scan the QR code with your phone. The page it opens installs the [Android app](https://github.com/Mohmmad-ow/Music-Player) and connects it to this computer.
+
+On macOS and Linux, run `docker compose up -d`, open <http://127.0.0.1:3001> and enter the computer's address yourself.
+
+The app isn't part of this repository. To offer it for download, [build it](https://github.com/Mohmmad-ow/Music-Player#run-it) and copy the file to `phone-app/MusicBox.apk`.
+
+| To | Run |
+|----|-----|
+| Stop MusicBox | `docker compose down` |
+| Apply new code, or update `yt-dlp` | `docker compose build --pull --no-cache`, then start again |
+| See what it is doing | `docker compose logs -f` |
+| Delete all settings and downloaded songs too | `docker compose down -v` |
+
+MusicBox starts again with Docker until you stop it. If port 3000 or 3001 is taken, set `PORT` or `SETUP_PORT` in `.env`.
+
+> [!WARNING]
+> The settings page only opens on the computer itself, but **anyone on the same network can use the server**. It has no login and no encryption. Only run it at home, and never open port 3000 to the internet.
+
+### Server only
 ```bash
 go run .
 ```
 
-Or with Docker, which includes `yt-dlp`, `ffmpeg` and Deno. The keys are read from `.env` when it starts and songs are saved in the `musicbox` volume:
-
-```bash
-docker build -t musicbox .
-docker run --rm --env-file .env -p 127.0.0.1:3000:3000 -v musicbox:/app/tmp musicbox
-```
+This listens on `127.0.0.1:3000`, has no settings page and reads its keys from `.env`.
 
 ## 🛠 Environment Variables
-Copy `.env.example` to `.env` and fill it in. `.env` is git-ignored; never commit it.
+Copy `.env.example` to `.env` and fill it in. `.env` is git-ignored; never commit it. With Docker the file is optional: it gives the starting values, and whatever you save on the settings page is used instead from then on.
 
 | Variable | Description |
 |----------|-------------|
 | `CLIENT_ID`, `CLIENT_SECRET` | Spotify app credentials |
 | `SESSION_KEY` | Signs session cookies. A random key is used per run if unset |
-| `ADDR` | Listen address, default `127.0.0.1:3000` |
+| `ADDR` | Listen address, default `127.0.0.1:3000`. Fixed with Docker |
+| `SETUP_ADDR` | Listen address of the settings page. Off if unset. Whoever reaches it can change the keys |
+| `PORT`, `SETUP_PORT` | Docker only: ports on this computer, default 3000 and 3001 |
 
 Without Docker, `yt-dlp`, `ffmpeg` and [Deno](https://deno.com), which `yt-dlp` uses for YouTube, must be installed and available in your system path.
 
@@ -45,7 +67,7 @@ All endpoints take form data and rely on the session cookie set by `/download` o
 
 `status` is `queued`, `running`, `done`, `failed` or `cancelled`. A `done` job can still have `failed` songs. Two jobs run at a time. Jobs are kept in memory for an hour after finishing and are lost on restart.
 
-`/download` and `/jobs` share a limit of 10 requests per 30 minutes per IP.
+`/download` and `/jobs` share a limit of 10 requests per 30 minutes per IP. With Docker Desktop all devices share it, because the server only sees Docker's own address.
 
 `/playlist` and `/songs` only reach files inside your own session's folder.
 

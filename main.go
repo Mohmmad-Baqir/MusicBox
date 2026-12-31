@@ -5,9 +5,11 @@ import (
 	"MusicBox/internal/api"
 	"MusicBox/internal/jobs"
 	"MusicBox/internal/session"
+	"MusicBox/internal/settings"
+	"MusicBox/internal/spotify"
+	"MusicBox/internal/webui"
 	"MusicBox/internal/youtube"
 	"MusicBox/internal/ytdlp"
-	"crypto/rand"
 	"log"
 	"net/http"
 	"os"
@@ -27,6 +29,9 @@ const (
 	keepJobs       = time.Hour
 
 	keepDownloads = 24 * time.Hour
+
+	settingsFile = "data/settings.json"
+	appFile      = "phone-app/MusicBox.apk"
 )
 
 func main() {
@@ -34,7 +39,22 @@ func main() {
 		log.Printf("No .env file loaded: %s", err)
 	}
 
-	session.Init(sessionKey())
+	saved, err := settings.Open(settingsFile, settings.Settings{
+		ClientID:     os.Getenv("CLIENT_ID"),
+		ClientSecret: os.Getenv("CLIENT_SECRET"),
+		SessionKey:   os.Getenv("SESSION_KEY"),
+	})
+	if err != nil {
+		log.Fatalf("Could not read the settings: %v", err)
+	}
+	setupAddr := os.Getenv("SETUP_ADDR")
+	if setupAddr != "" && saved.Get().SessionKey == "" {
+		if err := saved.Update(func(s *settings.Settings) { s.SessionKey = settings.NewKey() }); err != nil {
+			log.Fatalf("Could not save the settings: %v", err)
+		}
+	}
+	spotify.SetCredentials(saved.Get().ClientID, saved.Get().ClientSecret)
+	session.Init(sessionKey(saved.Get().SessionKey))
 	session.StartCleaner(time.Hour, keepDownloads)
 	limiter := Limiter.New(downloadLimit, downloadWindow)
 	limiter.StartCleaner(time.Minute)
@@ -58,6 +78,27 @@ func main() {
 		ytdlp.Shutdown()
 		os.Exit(0)
 	}()
+	if setupAddr != "" {
+		page := &http.Server{
+			Addr: setupAddr,
+			Handler: webui.Handler(webui.Config{
+				Settings:  saved,
+				Check:     spotify.CheckCredentials,
+				AppFile:   appFile,
+				Addresses: os.Getenv("HOST_ADDRESSES"),
+				Port:      os.Getenv("PUBLIC_PORT"),
+				Changed: func(old, new settings.Settings) {
+					spotify.SetCredentials(new.ClientID, new.ClientSecret)
+					if old.SessionKey != new.SessionKey {
+						session.Init([]byte(new.SessionKey))
+					}
+				},
+			}),
+			ReadHeaderTimeout: 10 * time.Second,
+		}
+		go func() { log.Fatal(page.ListenAndServe()) }()
+		log.Printf("Settings page on %s", setupAddr)
+	}
 	log.Printf("Listening on %s", addr)
 	log.Fatal(server.ListenAndServe())
 }
@@ -71,19 +112,17 @@ func newRouter(limiter *Limiter.Limiter, manager *jobs.Manager) http.Handler {
 	router.HandleFunc("/jobs/{id}", job.Cancel).Methods("DELETE")
 	router.HandleFunc("/playlist", youtube.HandleListPlaylist).Methods("POST")
 	router.HandleFunc("/songs", youtube.HandleServeSong).Methods("POST")
+	router.HandleFunc("/app", webui.PhonePage(appFile)).Methods("GET")
+	router.HandleFunc("/app/MusicBox.apk", webui.PhoneApp(appFile)).Methods("GET", "HEAD")
 	return router
 }
 
 // sessionKey never falls back to a fixed value: a known key lets anyone forge
 // a session cookie.
-func sessionKey() []byte {
-	if key := os.Getenv("SESSION_KEY"); key != "" {
-		return []byte(key)
+func sessionKey(saved string) []byte {
+	if saved != "" {
+		return []byte(saved)
 	}
 	log.Println("SESSION_KEY is not set; using a random key, so sessions will not survive a restart")
-	key := make([]byte, 32)
-	if _, err := rand.Read(key); err != nil {
-		log.Fatal(err)
-	}
-	return key
+	return []byte(settings.NewKey())
 }
