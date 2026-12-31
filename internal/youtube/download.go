@@ -15,7 +15,8 @@ func GetAudio(ctx context.Context, info matcher.MediaLink, dirPath string, repor
 	switch info.LinkType {
 	case matcher.Track:
 		report.Total(1)
-		files, err := ytdlp.DownloadMP3(ctx, report, info.Link, filepath.Join(dirPath, "tracks", "%(artist)s - %(title)s.%(ext)s"), "--no-playlist")
+		// Many videos have no artist; the prefix is left out for those.
+		files, err := ytdlp.DownloadMP3(ctx, report, info.Link, filepath.Join(dirPath, "tracks", "%(artist&{} - |)s%(title)s.%(ext)s"), "--no-playlist")
 		if err != nil {
 			return utility.SuccessfullyDownloadResponse{}, err
 		}

@@ -16,9 +16,19 @@ func fakeSpotify(t *testing.T, tokenStatus int) {
 		if r.Header.Get("Authorization") != "Bearer tok" {
 			t.Error("missing bearer token")
 		}
-		w.Write([]byte(`{"tracks":{"items":[{"track":{"name":"Song","artists":[{"name":"Band"}]}},{"track":null}]}}`))
+		w.Write([]byte(`{"items":{"items":[{"item":{"name":"Song","artists":[{"name":"Band"}]}},{"item":null}]}}`))
 	})
 	mux.HandleFunc("/playlists/empty", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{}`)) })
+	mux.HandleFunc("/artists/a1", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{"name":"Band"}`)) })
+	mux.HandleFunc("/search", func(w http.ResponseWriter, r *http.Request) {
+		if q := r.URL.Query().Get("q"); q != `artist:"Band"` {
+			t.Errorf("searched for %q", q)
+		}
+		w.Write([]byte(`{"tracks":{"items":[
+			{"name":"Song","artists":[{"id":"a1","name":"Band"}]},
+			{"name":"Duet","artists":[{"id":"a2","name":"Other"},{"id":"a1","name":"Band"}]},
+			{"name":"Namesake","artists":[{"id":"a3","name":"Band"}]}]}}`))
+	})
 	server := httptest.NewServer(mux)
 
 	oldToken, oldAPI := tokenURL, apiURL
@@ -41,6 +51,14 @@ func TestGetPlaylistTracks(t *testing.T) {
 		if _, err := GetPlaylistTracks(id); err == nil {
 			t.Errorf("%s: expected an error", id)
 		}
+	}
+}
+
+func TestGetArtist(t *testing.T) {
+	fakeSpotify(t, http.StatusOK)
+	tracks, err := GetArtist("a1")
+	if err != nil || len(tracks) != 2 || tracks[0].Title != "Song" || tracks[1].Title != "Duet" {
+		t.Errorf("got %+v, %v", tracks, err)
 	}
 }
 

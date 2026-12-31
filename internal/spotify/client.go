@@ -86,6 +86,7 @@ func get(path string, out any) error {
 type apiTrack struct {
 	Name    string `json:"name"`
 	Artists []struct {
+		ID   string `json:"id"`
 		Name string `json:"name"`
 	} `json:"artists"`
 }
@@ -128,30 +129,60 @@ func GetAlbum(id string) ([]TrackInfo, error) {
 	return trackInfos(result.Tracks.Items)
 }
 
+// GetArtist returns some of the artist's songs. Spotify removed its top tracks
+// endpoint in February 2026, so this searches by name and keeps exact matches.
 func GetArtist(id string) ([]TrackInfo, error) {
-	var result struct {
-		Tracks []apiTrack `json:"tracks"`
+	var artist struct {
+		Name string `json:"name"`
 	}
-	if err := get("/artists/"+id+"/top-tracks?market=US", &result); err != nil {
+	if err := get("/artists/"+id, &artist); err != nil {
 		return nil, err
 	}
-	return trackInfos(result.Tracks)
+	if artist.Name == "" {
+		return nil, errors.New("spotify returned an artist without a name")
+	}
+
+	query := url.Values{
+		"type":   {"track"},
+		"market": {"US"},
+		"limit":  {"10"}, // the most Spotify allows
+		"q":      {`artist:"` + strings.ReplaceAll(artist.Name, `"`, "") + `"`},
+	}
+	var result struct {
+		Tracks struct {
+			Items []apiTrack `json:"items"`
+		} `json:"tracks"`
+	}
+	if err := get("/search?"+query.Encode(), &result); err != nil {
+		return nil, err
+	}
+	var tracks []apiTrack
+	for _, t := range result.Tracks.Items {
+		// Other artists can share the name.
+		for _, a := range t.Artists {
+			if a.ID == id {
+				tracks = append(tracks, t)
+				break
+			}
+		}
+	}
+	return trackInfos(tracks)
 }
 
 func GetPlaylistTracks(id string) ([]TrackInfo, error) {
 	var result struct {
-		Tracks struct {
+		Items struct {
 			Items []struct {
-				Track apiTrack `json:"track"`
+				Item apiTrack `json:"item"`
 			} `json:"items"`
-		} `json:"tracks"`
+		} `json:"items"`
 	}
 	if err := get("/playlists/"+id, &result); err != nil {
 		return nil, err
 	}
 	var tracks []apiTrack
-	for _, item := range result.Tracks.Items {
-		tracks = append(tracks, item.Track)
+	for _, item := range result.Items.Items {
+		tracks = append(tracks, item.Item)
 	}
 	return trackInfos(tracks)
 }
