@@ -2,24 +2,32 @@ package youtube
 
 import (
 	"MusicBox/internal/matcher"
+	"MusicBox/internal/progress"
 	"MusicBox/internal/utility"
 	"MusicBox/internal/ytdlp"
 	"context"
 	"errors"
+	"log"
 	"path/filepath"
 )
 
-func GetAudio(ctx context.Context, info matcher.MediaLink, dirPath string) (utility.SuccessfullyDownloadResponse, error) {
+func GetAudio(ctx context.Context, info matcher.MediaLink, dirPath string, report progress.Reporter) (utility.SuccessfullyDownloadResponse, error) {
 	switch info.LinkType {
 	case matcher.Track:
-		files, err := ytdlp.DownloadMP3(ctx, info.Link, filepath.Join(dirPath, "tracks", "%(artist)s - %(title)s.%(ext)s"), "--no-playlist")
+		report.Total(1)
+		files, err := ytdlp.DownloadMP3(ctx, report, info.Link, filepath.Join(dirPath, "tracks", "%(artist)s - %(title)s.%(ext)s"), "--no-playlist")
 		if err != nil {
 			return utility.SuccessfullyDownloadResponse{}, err
 		}
 		dir, name := filepath.Split(files[len(files)-1])
 		return utility.NewSuccessfullyDownloadResponse(filepath.Clean(dir), name, "Track", 1), nil
 	case matcher.Playlist:
-		files, err := ytdlp.DownloadMP3(ctx, info.Link, filepath.Join(dirPath, "%(playlist_title)s", "%(title)s.%(ext)s"))
+		files, err := ytdlp.DownloadMP3(ctx, report, info.Link, filepath.Join(dirPath, "%(playlist_title)s", "%(title)s.%(ext)s"), ytdlp.PrintTotal...)
+		// One unavailable video makes yt-dlp fail even if the rest were saved.
+		if err != nil && len(files) > 0 && ctx.Err() == nil {
+			log.Printf("Playlist only partly downloaded: %v", err)
+			err = nil
+		}
 		if err != nil {
 			return utility.SuccessfullyDownloadResponse{}, err
 		}

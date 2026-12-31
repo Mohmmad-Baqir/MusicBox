@@ -25,13 +25,20 @@ Copy `.env.example` to `.env` and fill it in. `.env` is git-ignored; never commi
 Ensure that `yt-dlp` and `ffmpeg` are installed and available in your system path.
 
 ## 📡 API Endpoints
-All endpoints take form data and rely on the session cookie set by `/download`.
+All endpoints take form data and rely on the session cookie set by `/download` or `/jobs`.
 
 | Endpoint | Form fields | Description |
 |----------|-------------|-------------|
-| `POST /download` | `url` | Download a Spotify track, album, playlist or artist, or a YouTube video or playlist. Limited to 10 per 30 minutes per IP |
+| `POST /download` | `url` | Download a Spotify track, album, playlist or artist, or a YouTube video or playlist. Waits until finished |
+| `POST /jobs` | `url` | Same, but in the background. Returns a job with an `id` right away |
+| `GET /jobs/{id}` | | Progress of a job: `status`, `total`, `completed`, `failed`, `files` |
+| `DELETE /jobs/{id}` | | Cancel a job. Songs already saved are kept |
 | `POST /playlist` | `path` | List the MP3s in a folder returned by `/download` |
 | `POST /songs` | `path`, `file` | Fetch one MP3 |
+
+`status` is `queued`, `running`, `done`, `failed` or `cancelled`. A `done` job can still have `failed` songs. Two jobs run at a time. Jobs are kept in memory for an hour after finishing and are lost on restart.
+
+`/download` and `/jobs` share a limit of 10 requests per 30 minutes per IP.
 
 `/playlist` and `/songs` only reach files inside your own session's folder.
 

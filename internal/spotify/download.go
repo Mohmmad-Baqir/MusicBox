@@ -1,6 +1,7 @@
 package spotify
 
 import (
+	"MusicBox/internal/progress"
 	"MusicBox/internal/ytdlp"
 	"context"
 	"fmt"
@@ -10,23 +11,24 @@ import (
 )
 
 // downloadAudio finds the track on YouTube and returns the folder it was saved in.
-func downloadAudio(ctx context.Context, track TrackInfo, outputDir string) (string, error) {
-	files, err := ytdlp.DownloadMP3(ctx, "ytsearch1:"+track.Query, filepath.Join(outputDir, "%(title)s.%(ext)s"))
+func downloadAudio(ctx context.Context, track TrackInfo, outputDir string, report progress.Reporter) (string, error) {
+	files, err := ytdlp.DownloadMP3(ctx, report, "ytsearch1:"+track.Query, filepath.Join(outputDir, "%(title)s.%(ext)s"))
 	if err != nil {
 		return "", err
 	}
 	return filepath.Dir(files[len(files)-1]), nil
 }
 
-func DownloadTrack(ctx context.Context, id, baseFolder string) (string, error) {
+func DownloadTrack(ctx context.Context, id, baseFolder string, report progress.Reporter) (string, error) {
 	track, err := GetTrack(id)
 	if err != nil {
 		return "", err
 	}
-	return downloadAudio(ctx, track, filepath.Join(baseFolder, "tracks"))
+	report.Total(1)
+	return downloadAudio(ctx, track, filepath.Join(baseFolder, "tracks"), report)
 }
 
-func DownloadTrackList(ctx context.Context, id, baseFolder, style string) ([]string, error) {
+func DownloadTrackList(ctx context.Context, id, baseFolder, style string, report progress.Reporter) ([]string, error) {
 	var (
 		tracks []TrackInfo
 		err    error
@@ -45,6 +47,8 @@ func DownloadTrackList(ctx context.Context, id, baseFolder, style string) ([]str
 		return nil, err
 	}
 
+	report.Total(len(tracks))
+
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	var paths []string
@@ -57,7 +61,7 @@ func DownloadTrackList(ctx context.Context, id, baseFolder, style string) ([]str
 			sem <- struct{}{}
 			defer func() { <-sem }()
 
-			path, err := downloadAudio(ctx, t, filepath.Join(baseFolder, style))
+			path, err := downloadAudio(ctx, t, filepath.Join(baseFolder, style), report)
 			if err != nil {
 				log.Printf("Error downloading %q: %v", t.Query, err)
 				return
@@ -68,6 +72,9 @@ func DownloadTrackList(ctx context.Context, id, baseFolder, style string) ([]str
 		}(t)
 	}
 	wg.Wait()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if len(paths) == 0 {
 		return nil, fmt.Errorf("all %d tracks failed", len(tracks))
 	}

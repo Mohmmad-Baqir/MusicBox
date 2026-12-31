@@ -3,6 +3,7 @@ package main
 import (
 	"MusicBox/internal/Limiter"
 	"MusicBox/internal/api"
+	"MusicBox/internal/jobs"
 	"MusicBox/internal/session"
 	"MusicBox/internal/youtube"
 	"crypto/rand"
@@ -18,6 +19,9 @@ import (
 const (
 	downloadLimit  = 10
 	downloadWindow = 30 * time.Minute
+
+	maxRunningJobs = 2
+	keepJobs       = time.Hour
 )
 
 func main() {
@@ -29,22 +33,29 @@ func main() {
 	limiter := Limiter.New(downloadLimit, downloadWindow)
 	limiter.StartCleaner(time.Minute)
 
+	manager := jobs.NewManager(maxRunningJobs)
+	manager.StartCleaner(time.Minute, keepJobs)
+
 	addr := os.Getenv("ADDR")
 	if addr == "" {
 		addr = "127.0.0.1:3000"
 	}
 	server := &http.Server{
 		Addr:              addr,
-		Handler:           newRouter(limiter),
+		Handler:           newRouter(limiter, manager),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	log.Printf("Listening on %s", addr)
 	log.Fatal(server.ListenAndServe())
 }
 
-func newRouter(limiter *Limiter.Limiter) http.Handler {
+func newRouter(limiter *Limiter.Limiter, manager *jobs.Manager) http.Handler {
 	router := mux.NewRouter()
 	router.HandleFunc("/download", rateLimit(limiter, api.DownloadToServer)).Methods("POST")
+	job := api.JobHandler{Jobs: manager}
+	router.HandleFunc("/jobs", rateLimit(limiter, job.Start)).Methods("POST")
+	router.HandleFunc("/jobs/{id}", job.Get).Methods("GET")
+	router.HandleFunc("/jobs/{id}", job.Cancel).Methods("DELETE")
 	router.HandleFunc("/playlist", youtube.HandleListPlaylist).Methods("POST")
 	router.HandleFunc("/songs", youtube.HandleServeSong).Methods("POST")
 	return router

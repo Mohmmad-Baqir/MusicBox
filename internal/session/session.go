@@ -43,6 +43,12 @@ func Folder(r *http.Request) (string, bool) {
 	return filepath.Join(cwd, "tmp", id), true
 }
 
+// Refresh restarts the session cookie's expiry.
+func Refresh(w http.ResponseWriter, r *http.Request) {
+	sess, _ := Store.Get(r, cookieName)
+	_ = sess.Save(r, w)
+}
+
 // EnsureFolder returns the session's download folder, starting a session if needed.
 func EnsureFolder(w http.ResponseWriter, r *http.Request) (string, error) {
 	folder, ok := Folder(r)
