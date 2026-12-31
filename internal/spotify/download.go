@@ -1,84 +1,46 @@
 package spotify
 
 import (
-	"MusicBox/internal/session"
-	"MusicBox/internal/utility"
-	"bytes"
+	"MusicBox/internal/ytdlp"
+	"context"
 	"fmt"
-	"net/http"
-	"os"
-	"os/exec"
+	"log"
 	"path/filepath"
-	"strings"
 	"sync"
 )
 
-func DownloadAudio(track TrackInfo, baseFolder, typ, name string) (utility.SuccessfullyDownloadResponse, error) {
-	// Build: tmp/{session_id}/{type}/{name}
-	outputDir := filepath.Join(baseFolder, utility.Sanitize(typ))
-	if err := os.MkdirAll(outputDir, 0755); err != nil {
-		return utility.SuccessfullyDownloadResponse{}, err
-	}
-
-	cmd := exec.Command("yt-dlp",
-		"ytsearch1:"+track.Query,
-		"-x", "--audio-format", "mp3",
-		"--embed-metadata",
-		"--embed-thumbnail",
-		"--output", fmt.Sprintf("%s/%%(title)s.%%(ext)s", outputDir),
-		"--print", "after_move:filepath",
-	)
-
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &out
-
-	err := cmd.Run()
+// downloadAudio finds the track on YouTube and returns the folder it was saved in.
+func downloadAudio(ctx context.Context, track TrackInfo, outputDir string) (string, error) {
+	files, err := ytdlp.DownloadMP3(ctx, "ytsearch1:"+track.Query, filepath.Join(outputDir, "%(title)s.%(ext)s"))
 	if err != nil {
-		return utility.SuccessfullyDownloadResponse{}, fmt.Errorf("yt-dlp failed: %v\nOutput:\n%s", err, out.String())
+		return "", err
 	}
-
-	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	outputPath := lines[len(lines)-1]
-	dir := filepath.Dir(outputPath)
-	base := filepath.Base(outputPath)
-
-	return utility.NewSuccessfullyDownloadResponse(dir, base, "Track", 1), nil
+	return filepath.Dir(files[len(files)-1]), nil
 }
 
-func DownloadTrack(id string, w http.ResponseWriter, r *http.Request) (string, error) {
+func DownloadTrack(ctx context.Context, id, baseFolder string) (string, error) {
 	track, err := GetTrack(id)
 	if err != nil {
 		return "", err
 	}
-	primaryPath, err := session.EnsureFolder(w, r)
-	res, err := DownloadAudio(track, primaryPath, "tracks", track.Title)
-	if err != nil {
-		return "", err
-	}
-	return res.Path, nil
+	return downloadAudio(ctx, track, filepath.Join(baseFolder, "tracks"))
 }
 
-func DownloadTrackList(id string, w http.ResponseWriter, r *http.Request, style string) ([]string, error) {
-	// Get Spotify playlist metadata
+func DownloadTrackList(ctx context.Context, id, baseFolder, style string) ([]string, error) {
 	var (
 		tracks []TrackInfo
-		name   string
 		err    error
 	)
 	switch style {
 	case "playlist":
-		tracks, name, err = GetPlaylistTracks(id)
+		tracks, err = GetPlaylistTracks(id)
 	case "album":
-		tracks, name, err = GetAlbum(id)
+		tracks, err = GetAlbum(id)
 	case "artist":
-		tracks, name, err = GetArtist(id)
+		tracks, err = GetArtist(id)
+	default:
+		err = fmt.Errorf("unsupported Spotify type %q", style)
 	}
-	if err != nil {
-		return nil, err
-	}
-
-	primaryPath, err := session.EnsureFolder(w, r)
 	if err != nil {
 		return nil, err
 	}
@@ -95,16 +57,19 @@ func DownloadTrackList(id string, w http.ResponseWriter, r *http.Request, style 
 			sem <- struct{}{}
 			defer func() { <-sem }()
 
-			resp, err := DownloadAudio(t, primaryPath, style, name)
-			if err == nil {
-				mu.Lock()
-				paths = append(paths, resp.Path)
-				mu.Unlock()
-			} else {
-				fmt.Println("Error downloading:", t.Query, err)
+			path, err := downloadAudio(ctx, t, filepath.Join(baseFolder, style))
+			if err != nil {
+				log.Printf("Error downloading %q: %v", t.Query, err)
+				return
 			}
+			mu.Lock()
+			paths = append(paths, path)
+			mu.Unlock()
 		}(t)
 	}
 	wg.Wait()
+	if len(paths) == 0 {
+		return nil, fmt.Errorf("all %d tracks failed", len(tracks))
+	}
 	return paths, nil
 }

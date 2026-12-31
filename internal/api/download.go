@@ -7,60 +7,43 @@ import (
 	"MusicBox/internal/utility"
 	"MusicBox/internal/youtube"
 	"encoding/json"
-	"fmt"
+	"log"
 	"net/http"
 )
 
 func DownloadToServer(w http.ResponseWriter, r *http.Request) {
-	dirPath, err := session.EnsureFolder(w, r)
-	r.ParseForm()
-	url := r.Form.Get("url")
-	err, info := matcher.DetermineType(url)
+	if err := r.ParseForm(); err != nil {
+		utility.RespondWithError(w, http.StatusBadRequest, "Invalid form data")
+		return
+	}
+	err, info := matcher.DetermineType(r.Form.Get("url"))
 	if err != nil {
 		utility.RespondWithError(w, http.StatusBadRequest, err.Error())
+		return
 	}
-	fmt.Println("Matcher Info: ", info)
-	switch info.MediaType {
-	case matcher.YouTube:
-		loc, err := youtube.GetAudio(info, dirPath)
-		if err != nil {
-			fmt.Println("-Error when downloading on Youtube", err.Error())
-		}
-		fmt.Println("Successfully downloaded song at this location: ", loc.Path)
-		json.NewEncoder(w).Encode(loc)
-	case matcher.Spotify:
-		if info.LinkType == matcher.Track {
-			path, err := spotify.DownloadTrack(info.Id, w, r)
-			if err != nil {
-				fmt.Println("Error when downloading Spotify Track")
-			} else {
-				json.NewEncoder(w).Encode(path)
-			}
-		} else {
-			paths, err := spotify.DownloadTrackList(info.Id, w, r, string(info.LinkType))
-			if err != nil {
-				fmt.Println("Error when downloading Spotify Track")
-			} else {
-				json.NewEncoder(w).Encode(paths)
-			}
-
-		}
-
-	default:
-		fmt.Println("Error, platform isn't included")
-
-	}
-
-}
-
-func DownloadSpotifyTrack(w http.ResponseWriter, r *http.Request) {
-	r.ParseForm()
-	url := r.Form.Get("track_url")
-	resp, err := spotify.DownloadTrack(url, w, r)
+	dirPath, err := session.EnsureFolder(w, r)
 	if err != nil {
-		fmt.Println("Error when acquiring Track: ", err)
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		log.Printf("Could not prepare session folder: %v", err)
+		utility.RespondWithError(w, http.StatusInternalServerError, "Could not prepare session folder")
+		return
 	}
-	fmt.Println(json.Marshal(resp))
-	json.NewEncoder(w).Encode(resp)
+
+	var result any
+	switch {
+	case info.MediaType == matcher.YouTube:
+		result, err = youtube.GetAudio(r.Context(), info, dirPath)
+	case info.LinkType == matcher.Track:
+		result, err = spotify.DownloadTrack(r.Context(), info.Id, dirPath)
+	default:
+		result, err = spotify.DownloadTrackList(r.Context(), info.Id, dirPath, string(info.LinkType))
+	}
+	if err != nil {
+		// The details can hold server paths, so they only go to the log.
+		log.Printf("Download of %s %s failed: %v", info.MediaType, info.LinkType, err)
+		utility.RespondWithError(w, http.StatusBadGateway, "Download failed")
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(result)
 }

@@ -2,37 +2,28 @@ package main
 
 import (
 	"MusicBox/internal/Limiter"
+	"MusicBox/internal/utility"
 	"log"
+	"math"
+	"net"
 	"net/http"
+	"strconv"
 )
 
-type Middleware func(http.HandlerFunc) http.HandlerFunc
-
-func logger(utc *Limiter.UserTImeoutChecker) Middleware {
-
-	return func(next http.HandlerFunc) http.HandlerFunc {
-		return func(w http.ResponseWriter, r *http.Request) {
-			method := r.Method
-			if len(method) == 0 {
-				method = "GET"
-			}
-
-			ipAddr := r.RemoteAddr
-			userData, exist := utc.Get(ipAddr)
-			if !exist {
-				utc.Add(ipAddr)
-				userData, _ = utc.Get(ipAddr)
-			}
-			if !userData.IsActive() {
-				w.Write([]byte("You're Blocked"))
-				log.Printf("You are blocked since you made %v requests, wait until you get a reset", userData.Counter)
-				return
-			}
-			userData.Increment()
-
-			log.Printf("-URL: %v METHOD: %v", r.URL.Path, method)
-			log.Printf("-USER_ADDR: %v Counter: %v", r.RemoteAddr, userData.Counter)
-			next(w, r)
+func rateLimit(limiter *Limiter.Limiter, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		// RemoteAddr includes the port, which changes on every connection.
+		ip, _, err := net.SplitHostPort(r.RemoteAddr)
+		if err != nil {
+			ip = r.RemoteAddr
 		}
+		log.Printf("%s %s from %s", r.Method, r.URL.Path, ip)
+
+		if ok, retryAfter := limiter.Allow(ip); !ok {
+			w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(retryAfter.Seconds()))))
+			utility.RespondWithError(w, http.StatusTooManyRequests, "Too many downloads, try again later")
+			return
+		}
+		next(w, r)
 	}
 }

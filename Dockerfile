@@ -3,9 +3,10 @@ FROM golang:1.24.4 AS builder
 
 WORKDIR /app
 
-COPY . .
+COPY go.mod go.sum ./
+RUN go mod download
 
-RUN go mod tidy
+COPY . .
 RUN go build -o musicbox .
 
 # Stage 2: Create a minimal runtime image
@@ -20,6 +21,10 @@ WORKDIR /app
 
 # Copy built Go binary from builder stage
 COPY --from=builder /app/musicbox .
+
+# Listen on all interfaces so a published port can reach the server
+ENV ADDR=0.0.0.0:3000
+EXPOSE 3000
 
 # Default command to run the server
 CMD ["./musicbox"]
